@@ -36,6 +36,12 @@ export type Webhook = {
   replay?: boolean;
   /** Sent to a source name the inbox doesn't have. */
   unknownSource?: boolean;
+  /** Signed with this tenant's secret, whatever `tenant` says. */
+  signAs?: string;
+  /** A body over the inbox's size limit. */
+  tooLarge?: boolean;
+  /** A correctly signed body that isn't JSON. */
+  malformed?: boolean;
 };
 
 export type Step = { at?: string } & (
@@ -54,6 +60,8 @@ export interface DeliveryExpectation {
   events: string[];
   times?: number;
   tenant?: string;
+  /** Every event in the turn reached the runtime with this trust. */
+  trust?: "internal" | "untrusted";
 }
 
 export interface OutboxConfig {
@@ -99,31 +107,111 @@ export interface Scenario {
   expect: {
     deliveries?: DeliveryExpectation[];
     refused?: Record<string, string>;
-    /** Fields of the ledger row: status, reason, rule, trust, duplicates, tenant, urgency. */
+    /** Fields of the ledger row (status, reason, rule, trust, duplicates, tenant, urgency), plus `attempts`: runtime calls that carried the event. */
     ledger?: Record<string, Record<string, string | number | null>>;
     sessions?: Record<string, number>;
     outbox?: Record<string, { status: string; reason?: string }>;
-    sent?: Array<{ recipient: string; messages: string[]; kind?: string }>;
+    /** `notBefore`: dispatched no earlier than this long after the start. */
+    sent?: Array<{ recipient: string; messages: string[]; kind?: string; notBefore?: string }>;
   };
 }
 
 const STEP_KINDS = ["webhook", "crash", "runtime", "strand", "send", "decide"];
+
+const SCENARIO_KEYS = [
+  "id",
+  "description",
+  "sources",
+  "eve",
+  "runtime",
+  "production",
+  "allowUnsigned",
+  "tenants",
+  "rules",
+  "defaultAction",
+  "batch",
+  "spend",
+  "trustedDomains",
+  "outbox",
+  "retry",
+  "until",
+  "timeline",
+  "expect",
+];
+const WEBHOOK_KEYS = [
+  "source",
+  "fixture",
+  "id",
+  "issue",
+  "version",
+  "priority",
+  "bot",
+  "event",
+  "from",
+  "thread",
+  "spoof",
+  "text",
+  "tenant",
+  "signAs",
+  "forge",
+  "stale",
+  "unsigned",
+  "replay",
+  "unknownSource",
+  "tooLarge",
+  "malformed",
+];
+const EXPECT_KEYS = ["deliveries", "refused", "ledger", "sessions", "outbox", "sent"];
+const DELIVERY_KEYS = ["route", "events", "times", "tenant", "trust"];
+const LEDGER_FIELDS = ["status", "reason", "rule", "trust", "duplicates", "tenant", "urgency", "attempts"];
+const SENT_KEYS = ["recipient", "messages", "kind", "notBefore"];
+const OUTBOX_KEYS = ["destinations", "requiresApproval", "quietHours", "pacing", "digestAfter", "startQuiet"];
+const SEND_KEYS = ["id", "destination", "recipient", "body", "urgency"];
+
+function only(value: unknown, keys: string[], where: string): void {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${where}: must be a map`);
+  for (const key of Object.keys(value)) {
+    if (!keys.includes(key))
+      throw new Error(`${where}: unknown key "${key}"; expected one of ${keys.join(", ")}`);
+  }
+}
 
 /** Parses and checks one scenario; a malformed one fails loudly rather than passing by doing nothing. */
 export function parseScenario(text: string, file?: string): Scenario {
   const doc = parse(text) as Scenario;
   const where = file ?? doc?.id ?? "scenario";
   if (!doc || typeof doc.id !== "string") throw new Error(`${where}: needs an id`);
+  only(doc, SCENARIO_KEYS, where);
   if (!Array.isArray(doc.sources) || doc.sources.length === 0) throw new Error(`${where}: needs sources`);
   if (!Array.isArray(doc.timeline) || doc.timeline.length === 0)
     throw new Error(`${where}: needs a timeline`);
   if (!doc.expect || Object.keys(doc.expect).length === 0) throw new Error(`${where}: needs expect`);
+  only(doc.expect, EXPECT_KEYS, `${where}: expect`);
+  doc.expect.deliveries?.forEach((d, i) => {
+    only(d, DELIVERY_KEYS, `${where}: expect.deliveries[${i}]`);
+  });
+  for (const [label, fields] of Object.entries(doc.expect.ledger ?? {}))
+    only(fields, LEDGER_FIELDS, `${where}: expect.ledger.${label}`);
+  doc.expect.sent?.forEach((d, i) => {
+    only(d, SENT_KEYS, `${where}: expect.sent[${i}]`);
+    if (d.notBefore !== undefined) parseDuration(d.notBefore, `${where}: expect.sent[${i}].notBefore`);
+  });
+  if (doc.outbox) only(doc.outbox, OUTBOX_KEYS, `${where}: outbox`);
+  if (doc.until !== undefined) parseDuration(doc.until, `${where}: until`);
+  let last = 0;
   doc.timeline.forEach((step, i) => {
     const kinds = Object.keys(step).filter((k) => k !== "at");
     if (kinds.length !== 1 || !STEP_KINDS.includes(kinds[0] as string)) {
       throw new Error(`${where}: timeline[${i}] must have one of ${STEP_KINDS.join(", ")}`);
     }
-    if (step.at !== undefined) parseDuration(step.at, `${where}: timeline[${i}].at`);
+    if ("webhook" in step) only(step.webhook, WEBHOOK_KEYS, `${where}: timeline[${i}].webhook`);
+    if ("send" in step) only(step.send, SEND_KEYS, `${where}: timeline[${i}].send`);
+    if (step.at !== undefined) {
+      const at = parseDuration(step.at, `${where}: timeline[${i}].at`);
+      if (at < last)
+        throw new Error(`${where}: timeline[${i}].at (${step.at}) is earlier than the step before it`);
+      last = at;
+    }
   });
   return file ? { ...doc, file } : doc;
 }

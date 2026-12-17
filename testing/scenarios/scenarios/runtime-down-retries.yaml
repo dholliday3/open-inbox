@@ -1,5 +1,5 @@
 id: runtime-down-retries
-description: While the runtime is down the batch retries with backoff; once it's back it lands once.
+description: While the runtime is down the batch retries with backoff (three failed calls), and once it's back it lands once.
 sources: [linear]
 timeline:
   - { at: 0s, runtime: down }
@@ -9,4 +9,4 @@ expect:
   deliveries:
     - { route: "linear:issue:ENG-1", events: [c1] }
   ledger:
-    c1: { status: delivered }
+    c1: { status: delivered, attempts: 4 }

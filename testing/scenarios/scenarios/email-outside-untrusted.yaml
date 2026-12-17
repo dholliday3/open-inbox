@@ -2,6 +2,7 @@ id: email-outside-untrusted
 description: Mail from outside the trusted domains opens its own thread, marked untrusted; a reply joins the thread.
 sources: [resend-inbound]
 trustedDomains: [servicepro.test]
+runtime: eve
 timeline:
   - {
       at: 0s,
@@ -21,8 +22,8 @@ timeline:
     }
 expect:
   deliveries:
-    - { route: "email:thread:m1", events: [m1] }
-    - { route: "email:thread:m1", events: [m2] }
+    - { route: "email:thread:m1", events: [m1], trust: untrusted }
+    - { route: "email:thread:m1", events: [m2], trust: untrusted }
   sessions:
     "email:thread:m1": 1
   ledger:

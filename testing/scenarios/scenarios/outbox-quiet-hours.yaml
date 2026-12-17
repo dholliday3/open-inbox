@@ -11,4 +11,4 @@ expect:
   outbox:
     note: { status: sent }
   sent:
-    - { recipient: C-lab, messages: [note] }
+    - { recipient: C-lab, messages: [note], notBefore: 6h }

@@ -59,5 +59,19 @@ describe("runner", () => {
         "id: x\nsources: [linear]\ntimeline: [{ at: soon, crash: drain }]\nexpect: { deliveries: [] }",
       ),
     ).toThrow('"soon" isn\'t a duration');
+    const hook = "{ webhook: { source: linear, fixture: issue-created, id: c1 } }";
+    expect(() =>
+      parseScenario(`id: x\nsources: [linear]\ntimeline: [${hook}]\nexpect: { deliverys: [] }`),
+    ).toThrow('expect: unknown key "deliverys"');
+    expect(() =>
+      parseScenario(
+        "id: x\nsources: [linear]\ntimeline: [{ webhook: { source: linear, fixture: issue-created, id: c1, forged: true } }]\nexpect: { deliveries: [] }",
+      ),
+    ).toThrow('webhook: unknown key "forged"');
+    expect(() =>
+      parseScenario(
+        `id: x\nsources: [linear]\ntimeline: [{ at: 1h, crash: drain }, { at: 0s, crash: drain }]\nexpect: { deliveries: [] }`,
+      ),
+    ).toThrow("earlier than the step before it");
   });
 });

@@ -1,5 +1,6 @@
 import {
   type Clock,
+  DEFAULTS,
   type DeliveryInput,
   type DeliveryResult,
   type Inbox,
@@ -14,7 +15,14 @@ import {
   type Storage,
 } from "@open-inbox/core";
 import { eveRuntime } from "@open-inbox/eve";
-import { fakeLinear, fakePostHog, fakeResend, fakeResendApi, newStandardSecret } from "@open-inbox/fakes";
+import {
+  fakeLinear,
+  fakePostHog,
+  fakeResend,
+  fakeResendApi,
+  linearSignature,
+  newStandardSecret,
+} from "@open-inbox/fakes";
 import {
   type Dispatcher,
   memoryOutboxStorage,
@@ -32,6 +40,10 @@ export interface Turn {
   route: string;
   sessionId: string;
   events: string[];
+  /** Each event's trust as the runtime adapter received it. */
+  trust: Record<string, string>;
+  /** With `runtime: eve`: how many events the message eve got marks UNTRUSTED. */
+  markedUntrusted?: number;
 }
 
 export interface ScenarioResult {
@@ -45,6 +57,7 @@ const LINEAR_SECRET = "scenario-linear-secret";
 const POSTHOG_SECRET = "scenario-posthog-secret";
 const RESEND_KEY = "re_scenario_key";
 const MAIL_DOMAIN = "scenario.test";
+const MAX_BODY_BYTES = DEFAULTS.maxBodyBytes;
 
 /** A clock that moves only when the runner says, with timers owned by one inbox generation each. */
 class ScenarioClock {
@@ -118,14 +131,18 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   });
   let didCrash = false;
 
-  const record = (input: DeliveryInput, sessionId: string) => {
+  const labelOf = (e: InboxEvent) => labelOfEvent.get(e.id) ?? `?${e.sourceEventId}`;
+  const record = (input: DeliveryInput, sessionId: string, message?: string) => {
     turns.push({
       tenant: input.batch.tenant,
       route: readableRoute(input.batch.routeKey),
       sessionId,
-      events: input.events.map((e) => labelOfEvent.get(e.id) ?? `?${e.sourceEventId}`).sort(),
+      events: input.events.map(labelOf).sort(),
+      trust: Object.fromEntries(input.events.map((e) => [labelOf(e), e.trust])),
+      ...(message === undefined ? {} : { markedUntrusted: message.match(/UNTRUSTED event/g)?.length ?? 0 }),
     });
   };
+  const deliveryCalls = new Map<string, number>();
 
   const fakeAgent = async (input: DeliveryInput): Promise<DeliveryResult> => {
     const key = `open-inbox:${input.batch.tenant}:${input.batch.id}`;
@@ -140,7 +157,7 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   // With `runtime: eve`, the real eve adapter talks to a fake eve that dedupes and strands like eve 1.16.
   const pendingInput = new Map<string, DeliveryInput>();
   const eveSend =
-    (sessionId: string | undefined) => async (_message: string, options: { idempotencyKey?: string }) => {
+    (sessionId: string | undefined) => async (message: string, options: { idempotencyKey?: string }) => {
       const key = options.idempotencyKey ?? "";
       const seen = turnByKey.get(key);
       if (seen) return { sessionId: seen, deliveryId: key };
@@ -149,7 +166,7 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
       const id = sessionId ?? `s${++sessionCount}`;
       turnByKey.set(key, id);
       const input = pendingInput.get(key);
-      if (input) record(input, id);
+      if (input) record(input, id, message);
       return { sessionId: id, deliveryId: key };
     };
   const eve =
@@ -168,6 +185,7 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
 
   const runtimeFor = (): RuntimeAdapter => ({
     async deliver(input) {
+      for (const e of input.events) deliveryCalls.set(e.id, (deliveryCalls.get(e.id) ?? 0) + 1);
       if (runtimeDown) throw new Error("runtime unavailable");
       let result: DeliveryResult;
       if (eve) {
@@ -188,12 +206,28 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
 
   // Sources, built the way an app builds them, signed like the providers.
   const unsigned = new Set(scenario.allowUnsigned ?? []);
+  // With tenants, each tenant has its own secret, so one tenant's signature can't pass as another's.
+  const perTenant = <T>(make: (tenant: string) => T): Record<string, T> =>
+    Object.fromEntries(tenants.map((t) => [t, make(t)]));
+  const tenantResend = perTenant(() => newStandardSecret());
+  const secretOf = (source: Webhook["source"], tenant: string): string => {
+    if (tenants.length === 0 || !tenants.includes(tenant))
+      return { linear: LINEAR_SECRET, posthog: POSTHOG_SECRET, "resend-inbound": resendSecret }[source];
+    if (source === "linear") return `${LINEAR_SECRET}-${tenant}`;
+    if (source === "posthog") return `${POSTHOG_SECRET}-${tenant}`;
+    return tenantResend[tenant] as string;
+  };
+  const secretFor = (source: Webhook["source"]) =>
+    tenants.length === 0 ? secretOf(source, DEFAULT_TENANT) : perTenant((t) => secretOf(source, t));
   const packs: Record<Webhook["source"], () => SourcePack> = {
-    linear: () => linear(unsigned.has("linear") ? { allowUnsigned: true } : { secret: LINEAR_SECRET }),
-    posthog: () => posthog(unsigned.has("posthog") ? { allowUnsigned: true } : { secret: POSTHOG_SECRET }),
+    linear: () => linear(unsigned.has("linear") ? { allowUnsigned: true } : { secret: secretFor("linear") }),
+    posthog: () =>
+      posthog(unsigned.has("posthog") ? { allowUnsigned: true } : { secret: secretFor("posthog") }),
     "resend-inbound": () =>
       resendInbound({
-        ...(unsigned.has("resend-inbound") ? { allowUnsigned: true as const } : { secret: resendSecret }),
+        ...(unsigned.has("resend-inbound")
+          ? { allowUnsigned: true as const }
+          : { secret: secretFor("resend-inbound") }),
         apiKey: RESEND_KEY,
         fetch: resendApi.fetch,
         trustedDomains: scenario.trustedDomains ?? [],
@@ -280,7 +314,7 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   };
 
   // The outbox, with recording dispatchers.
-  const dispatched: Array<{ destination: string; message: OutboxMessage }> = [];
+  const dispatched: Array<{ destination: string; message: OutboxMessage; at: number }> = [];
   if (scenario.outbox) {
     const o = scenario.outbox;
     const destinations: Record<string, Dispatcher> = {};
@@ -288,7 +322,7 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
       destinations[name] = {
         kind: name,
         async send({ message }) {
-          dispatched.push({ destination: name, message: structuredClone(message) });
+          dispatched.push({ destination: name, message: structuredClone(message), at: clock.time });
           return { providerMessageId: `p-${dispatched.length}` };
         },
       };
@@ -322,7 +356,11 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
     if (!firstSeen.has(w.id)) firstSeen.set(w.id, firstSeen.size);
     const order = firstSeen.get(w.id) ?? 0;
     const at = new Date(clock.time - (w.stale ? 3_600_000 : 0));
-    const signWith = w.forge ? "forged-secret" : undefined;
+    const signWith = w.forge
+      ? "forged-secret"
+      : tenants.length > 0
+        ? secretOf(w.source, w.signAs ?? w.tenant ?? "")
+        : undefined;
     let request: Request;
     if (w.source === "linear") {
       const built = linearWebhook(w, { start: START, order });
@@ -379,7 +417,13 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
       for (const key of ["linear-signature", "x-posthog-secret", "svix-signature"]) delete headers[key];
     }
     if (w.tenant) headers["x-tenant"] = w.tenant;
-    return { raw: await request.text(), headers };
+    let raw = await request.text();
+    if (w.tooLarge) raw = `${raw.slice(0, -1)},"padding":"${"x".repeat(MAX_BODY_BYTES)}"}`;
+    if (w.malformed) raw = "not json";
+    if ((w.tooLarge || w.malformed) && headers["linear-signature"]) {
+      headers["linear-signature"] = linearSignature(signWith ?? secretOf("linear", DEFAULT_TENANT), raw);
+    }
+    return { raw, headers };
   };
 
   const webhook = async (w: Webhook) => {
@@ -464,6 +508,23 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
         if (t.route === d.route && t.tenant === tenant && same(t.events, want)) matched.add(j);
       });
       const times = d.times ?? 1;
+      if (d.trust) {
+        for (const t of hits) {
+          const wrong = t.events.filter((label) => t.trust[label] !== d.trust);
+          if (wrong.length > 0)
+            failures.push(
+              `deliveries[${i}].trust: expected ${d.trust}, but the runtime got [${wrong.map((l) => `${l} as ${t.trust[l]}`).join(", ")}]`,
+            );
+          if (
+            d.trust === "untrusted" &&
+            t.markedUntrusted !== undefined &&
+            t.markedUntrusted !== t.events.length
+          )
+            failures.push(
+              `deliveries[${i}].trust: the message eve got marks ${t.markedUntrusted} of ${t.events.length} event(s) UNTRUSTED`,
+            );
+        }
+      }
       if (hits.length !== times) {
         failures.push(
           `deliveries[${i}]: expected ${d.route}${tenant === DEFAULT_TENANT ? "" : ` (${tenant})`} to get [${want.join(", ")}] ${times} time(s), got ${hits.length}. Turns on that route: ${describe(onRoute)}`,
@@ -495,7 +556,9 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
         continue;
       }
       for (const [field, value] of Object.entries(want)) {
-        const actual = got.map((e) => e[field as keyof InboxEvent]);
+        const actual = got.map((e) =>
+          field === "attempts" ? (deliveryCalls.get(e.id) ?? 0) : e[field as keyof InboxEvent],
+        );
         if (!actual.every((a) => a === value)) {
           failures.push(
             `ledger.${label}.${field}: expected ${value}, got ${actual.join(", ")} (event ${label})`,
@@ -527,7 +590,8 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
     }
   }
   if (expect.sent) {
-    const got = dispatched.map(({ message }) => ({
+    const got = dispatched.map(({ message, at }) => ({
+      at,
       recipient: message.recipient,
       kind: message.kind,
       messages: (message.kind === "digest" ? message.memberIds : [message.id])
@@ -541,6 +605,13 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
         (g) =>
           g.recipient === want.recipient && same(g.messages, messages) && (want.kind ?? "message") === g.kind,
       );
+      const notBefore = want.notBefore === undefined ? undefined : START + parseDuration(want.notBefore);
+      const early = at === -1 || notBefore === undefined ? undefined : left[at];
+      if (early && notBefore !== undefined && early.at < notBefore) {
+        failures.push(
+          `sent[${i}]: [${messages.join(", ")}] went ${Math.round((early.at - START) / 60_000)}m after the start, before ${want.notBefore}`,
+        );
+      }
       if (at === -1) {
         failures.push(
           `sent[${i}]: expected ${want.kind ?? "message"} [${messages.join(", ")}] to ${want.recipient}, got ${got.map((g) => `${g.kind} [${g.messages.join(", ")}] to ${g.recipient}`).join("; ") || "nothing sent"}`,

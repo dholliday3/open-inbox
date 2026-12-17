@@ -22,6 +22,8 @@ interface State {
 }
 
 const EXPECTS = ["deliveries", "sessions", "ledger", "refused"];
+// The example inbox's settleMs (agent/lib/inbox.ts).
+const SETTLE_MS = 500;
 const LEDGER_FIELDS = ["status", "trust", "duplicates"];
 
 /** What this agent's inbox can run: Linear only, deliver by default, no tenants or outbox. */
@@ -36,19 +38,22 @@ function problems(s: Scenario): string[] {
     "spend",
     "batch",
     "retry",
-    "runtime",
     "allowUnsigned",
+    "trustedDomains",
+    "until",
   ] as const) {
     if (s[key] !== undefined) out.push(key);
   }
+  if (s.production === false) out.push("production: false");
   for (const key of Object.keys(s.expect)) if (!EXPECTS.includes(key)) out.push(`expect.${key}`);
   for (const [label, fields] of Object.entries(s.expect.ledger ?? {})) {
     for (const field of Object.keys(fields))
       if (!LEDGER_FIELDS.includes(field)) out.push(`expect.ledger.${label}.${field}`);
   }
   for (const step of s.timeline) {
-    if ("webhook" in step && (step.webhook.tenant || step.webhook.unknownSource || step.webhook.unsigned)) {
-      out.push(`webhook ${step.webhook.id}`);
+    const w = "webhook" in step ? step.webhook : undefined;
+    if (w && (w.tenant || w.signAs || w.unknownSource || w.unsigned || w.tooLarge || w.malformed)) {
+      out.push(`webhook ${w.id}`);
     }
   }
   for (const step of s.timeline) if (!("webhook" in step)) out.push(`step ${Object.keys(step).join()}`);
@@ -141,6 +146,9 @@ export default defineEval({
         await new Promise((r) => setTimeout(r, 500));
         seen = await all();
       }
+      // Wait out one more batching window, so a turn that lands late still shows up as unexpected.
+      await new Promise((r) => setTimeout(r, SETTLE_MS + 1_000));
+      seen = await all();
 
       const got = [...seen]
         .flatMap(([route, turns]) => turns.map((turn) => `${route} [${turn.events.join(", ")}]`))
@@ -168,6 +176,13 @@ export default defineEval({
             .gate()
             .label(`${scenario.id}:ledger:${label}:${field}`);
         }
+      }
+      for (const [i, d] of expected.entries()) {
+        if (!d.trust) continue;
+        const trusts = d.events.flatMap((label) => (events.get(label) ?? []).map((e) => e.trust));
+        t.check(trusts, equals(d.events.map(() => d.trust)))
+          .gate()
+          .label(`${scenario.id}:deliveries[${i}]:trust`);
       }
       for (const [route, n] of Object.entries(scenario.expect.sessions ?? {})) {
         const sessions = new Set((seen.get(route) ?? []).map((turn) => turn.sessionId));

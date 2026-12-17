@@ -5,6 +5,7 @@ timeline:
   - { at: 0s, webhook: { source: linear, fixture: issue-created, id: l, issue: ENG-1 } }
   - { at: 0s, webhook: { source: resend-inbound, fixture: email, id: r } }
   - { at: 10s, webhook: { source: linear, fixture: issue-created, id: l, replay: true } }
+  - { at: 10s, webhook: { source: resend-inbound, fixture: email, id: r, replay: true } }
   - { at: 1h, webhook: { source: linear, fixture: issue-created, id: l, replay: true } }
   - { at: 1h, webhook: { source: resend-inbound, fixture: email, id: r, replay: true } }
 expect:
@@ -14,3 +15,4 @@ expect:
     - { route: "email:thread:r", events: [r] }
   ledger:
     l: { duplicates: 1 }
+    r: { duplicates: 1 }

@@ -128,6 +128,12 @@ describe("linear", () => {
     ]);
   });
 
+  it("with a secret per tenant, refuses a tenant that has none, and an empty map at construction", async () => {
+    const perTenant = linear({ secret: { acme: SECRET } });
+    expect(await refusal(perTenant, fake.issueCreated({}, { at: NOW }))).toBe("tenant_mismatch");
+    expect(() => linear({ secret: {} })).toThrow(/secret map must give each tenant/);
+  });
+
   it("is refused in production when built unsigned", () => {
     expect(() =>
       openInbox({

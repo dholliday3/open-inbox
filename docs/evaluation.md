@@ -46,13 +46,14 @@ expect:
 ```
 
 - **`id`** labels an event; the same `id` again is a provider retry of it. `issue: ENG-1` is the route `linear:issue:ENG-1`.
-- **Webhook flags:** `forge`, `stale`, `unsigned`, `replay`, `bot`, `tenant`, `unknownSource`, and per source `event` (PostHog) or `from`, `thread`, `spoof` (email).
+- **Webhook flags:** `forge`, `stale`, `unsigned`, `replay`, `tooLarge`, `malformed`, `bot`, `tenant`, `signAs` (sign with another tenant's secret), `unknownSource`, and per source `event` (PostHog) or `from`, `thread`, `spoof` (email). With `tenants`, each tenant gets its own signing secret.
 - **Other steps:** `crash: drain` (the drain dies after the agent got the batch), `runtime: down|up`, `strand: <route>`, and for the outbox `send` and `decide`.
-- **`expect`:** `deliveries` (every turn must match one), `refused` (label to refusal code), `ledger` (label to field values), `sessions`, `outbox` and `sent`.
+- **`expect`:** `deliveries` (every turn must match one; `trust` checks what the runtime got, and with `runtime: eve` that eve's message marks it), `refused` (label to refusal code), `ledger` (label to field values, plus `attempts`: runtime calls that carried the event), `sessions`, `outbox` and `sent` (`notBefore` checks when it went).
+- **Unknown keys and `at` values that go backwards are errors,** so a typo can't make a scenario pass by checking nothing.
 - **Failures name what broke,** for example `deliveries[0]: expected linear:issue:ENG-1 to get [c1, u1] 1 time(s), got 0`, or `refused.l: expected bad_signature, got stale_timestamp (event l)`.
 - **`eve: true`** also runs the scenario through `eve eval` against the example agent (L4). Only Linear scenarios that need nothing but signed webhooks qualify; the eval says which part of a scenario it can't run.
 
-**The starting library,** 27 scenarios:
+**The starting library,** 29 scenarios:
 - each Connie R9 test;
 - each refusal;
 - each source pack;
@@ -62,6 +63,8 @@ expect:
 - a digest;
 - an approval;
 - cross-tenant isolation.
+
+**The refusal table** has a row for every code `handle` can return: `bad_signature`, `stale_timestamp`, `unknown_source`, `unsigned_in_production` (at construction), `tenant_mismatch` (unknown tenant and cross-tenant signature), `too_large` and `bad_request`. Over budget is held, not refused (`over-budget-held`). `not_allowed` is for an app's own `beforeSend` hook in the outbox, and `over_budget` is reserved; neither is reachable from `handle`.
 
 Every bug found anywhere becomes a scenario.
 

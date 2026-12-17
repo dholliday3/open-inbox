@@ -96,8 +96,7 @@ function threadKey(payload: JsonObject): string {
 
 /** Resend inbound email (`email.received`), Svix-signed; the body is fetched in `enrich`. */
 export function resendInbound(options: ResendInboundOptions): SourcePack {
-  const secret = readSecret("resend-inbound", options);
-  const key = secret === undefined ? undefined : decodeSecret("resend-inbound", secret);
+  const keyFor = readSecret("resend-inbound", options, (secret) => decodeSecret("resend-inbound", secret));
   const toleranceMs = readSkew("resend-inbound", options.maxSkewMs, STANDARD_TOLERANCE_MS);
   const apiKey: unknown = options.apiKey;
   if (typeof apiKey !== "string" || apiKey === "") {
@@ -116,11 +115,11 @@ export function resendInbound(options: ResendInboundOptions): SourcePack {
 
   return {
     name: "resend-inbound",
-    signed: key !== undefined,
+    signed: keyFor !== undefined,
 
     verify(request) {
-      if (key === undefined) return;
-      verifyStandard(request, { source: "Resend", key, prefix: "svix", toleranceMs });
+      if (keyFor === undefined) return;
+      verifyStandard(request, { source: "Resend", key: keyFor(request.tenant), prefix: "svix", toleranceMs });
     },
 
     parse(request): IncomingEvent[] {
