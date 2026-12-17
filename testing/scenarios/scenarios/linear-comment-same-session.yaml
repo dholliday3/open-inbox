@@ -1,0 +1,17 @@
+id: linear-comment-same-session
+description: A comment on an issue lands on the issue's route and continues its session.
+sources: [linear]
+eve: true
+timeline:
+  - { at: 0s, webhook: { source: linear, fixture: issue-created, id: c1, issue: ENG-7 } }
+  - {
+      at: 10s,
+      webhook:
+        { source: linear, fixture: comment-created, id: k1, issue: ENG-7, text: "Reproduced on staging." },
+    }
+expect:
+  deliveries:
+    - { route: "linear:issue:ENG-7", events: [c1] }
+    - { route: "linear:issue:ENG-7", events: [k1] }
+  sessions:
+    "linear:issue:ENG-7": 1

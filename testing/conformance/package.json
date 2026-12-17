@@ -1,0 +1,20 @@
+{
+  "name": "@open-inbox/conformance",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": {
+      "open-inbox-source": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@open-inbox/core": "workspace:*",
+    "@open-inbox/outbox": "workspace:*"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}

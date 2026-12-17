@@ -1,0 +1,12 @@
+id: linear-burst-one-batch
+description: Three updates to one issue inside the settle window arrive as one turn; another issue gets its own.
+sources: [linear]
+timeline:
+  - { at: 0s, webhook: { source: linear, fixture: issue-updated, id: u1, issue: ENG-1 } }
+  - { at: 500ms, webhook: { source: linear, fixture: issue-updated, id: u2, issue: ENG-1 } }
+  - { at: 1s, webhook: { source: linear, fixture: issue-updated, id: u3, issue: ENG-1 } }
+  - { at: 1s, webhook: { source: linear, fixture: issue-updated, id: o1, issue: ENG-2 } }
+expect:
+  deliveries:
+    - { route: "linear:issue:ENG-1", events: [u1, u2, u3] }
+    - { route: "linear:issue:ENG-2", events: [o1] }

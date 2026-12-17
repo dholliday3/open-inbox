@@ -1,0 +1,20 @@
+{
+  "name": "@open-inbox/example-eve-agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "eval": "eve eval"
+  },
+  "dependencies": {
+    "eve": "1.16.0",
+    "open-inbox": "workspace:*"
+  },
+  "devDependencies": {
+    "just-bash": "3.6.4"
+  }
+}

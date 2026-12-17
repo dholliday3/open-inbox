@@ -1,0 +1,9 @@
+id: refuse-bad-body
+description: A body over the size limit is refused before it's read; a correctly signed body that isn't JSON is refused as a bad request.
+sources: [linear]
+timeline:
+  - { webhook: { source: linear, fixture: issue-created, id: big, issue: ENG-1, tooLarge: true } }
+  - { webhook: { source: linear, fixture: issue-created, id: junk, issue: ENG-1, malformed: true } }
+expect:
+  refused: { big: too_large, junk: bad_request }
+  deliveries: []

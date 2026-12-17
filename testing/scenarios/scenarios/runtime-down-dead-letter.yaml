@@ -1,0 +1,10 @@
+id: runtime-down-dead-letter
+description: A runtime that stays down puts the batch in the dead letter after the last attempt; nothing is lost from the ledger.
+sources: [linear]
+timeline:
+  - { at: 0s, runtime: down }
+  - { at: 0s, webhook: { source: linear, fixture: issue-created, id: c1, issue: ENG-1 } }
+expect:
+  deliveries: []
+  ledger:
+    c1: { status: dead }

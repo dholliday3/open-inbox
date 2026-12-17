@@ -1,0 +1,37 @@
+id: outbox-approval
+description: Customer email waits for a person's yes and is sent once after it; a no is never sent.
+sources: [linear]
+outbox: { destinations: [email], requiresApproval: [email] }
+timeline:
+  - {
+      at: 0s,
+      send:
+        {
+          id: reply,
+          destination: email,
+          recipient: ann@customer.example,
+          body: "Your refund is on its way.",
+        },
+    }
+  - {
+      at: 0s,
+      send: { id: oops, destination: email, recipient: bob@customer.example, body: "Wrong customer." },
+    }
+  - { at: 10m, decide: { id: reply, answer: "yes" } }
+  - { at: 10m, decide: { id: oops, answer: "no" } }
+  - {
+      at: 11m,
+      send:
+        {
+          id: reply,
+          destination: email,
+          recipient: ann@customer.example,
+          body: "Your refund is on its way.",
+        },
+    }
+expect:
+  outbox:
+    reply: { status: sent }
+    oops: { status: declined }
+  sent:
+    - { recipient: ann@customer.example, messages: [reply] }

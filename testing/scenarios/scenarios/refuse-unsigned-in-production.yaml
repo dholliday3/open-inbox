@@ -1,0 +1,9 @@
+id: refuse-unsigned-in-production
+description: An inbox in production won't open with a source that allows unsigned requests.
+sources: [linear, posthog]
+allowUnsigned: [posthog]
+production: true
+timeline:
+  - { webhook: { source: linear, fixture: issue-created, id: l } }
+expect:
+  refused: { open: unsigned_in_production }

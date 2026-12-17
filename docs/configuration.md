@@ -1,0 +1,142 @@
+# Configuring and extending
+
+open-inbox is a library. The app owns:
+- its database and secrets;
+- its sources, rules and destinations;
+- every policy that's a matter of taste.
+
+open-inbox owns only the rules that keep events safe and exactly-once.
+
+## 1. Library rules
+
+- **Everything is passed in.**
+  - No environment variables are read, no global state is kept, and nothing is a singleton.
+  - Secrets, storage, clock, ids, logger and models come in as options.
+- **No network in `core`.** Only source packs (in `enrich`), dispatchers and runtime adapters talk to the outside, and only when the app passes them in.
+- **Works with no model.** Rules, routing, batching and the outbox are deterministic. Triage is an optional hook.
+- **Options are checked at construction,** with one error naming every bad field.
+- **Every option is documented here,** with its default and the default's source (`docs/defaults.md` for measured ones).
+- **Semver, ESM, typed, tree-shakable subpaths.** The same rules as open-connect and open-memory.
+
+## 2. What you can't turn off
+
+1. **Every source verifies a signature over the raw body.** `allowUnsigned` exists for local development and is refused when `production: true`.
+2. **The ledger is written before a request is acknowledged,** and an event is recorded once per `(tenant, source, sourceEventId)`.
+3. **One drain per route key at a time.**
+4. **Tenants never mix:** every query and lock includes the tenant.
+5. **Untrusted events are labelled as untrusted** when they reach the runtime. A hook may mark an event untrusted, never trusted.
+6. **Every decision is recorded:** drop, keep, ignore, deliver, fail, send and hold, with the rule or reason.
+
+## 3. Options
+
+| Option | Default | What it does |
+|---|---|---|
+| `storage` | **required** | `postgres(pool, { schema })` (create the tables with `migrate(pool, { schema })`; each running drain holds one pool connection, and `maxLocks`, default the pool size less 2, caps how many, so webhooks always get a connection), `memoryStorage()`, or your own `Storage` |
+| `sources` | **required** | Source packs, each with its own secrets and options |
+| `runtime` | **required** | `eveRuntime(...)` or `callbackRuntime(fn)` |
+| `rules` | `[]` | Ordered rules; first match wins |
+| `defaultAction` | `"keep"` | What happens to an event no rule matches: `"deliver"`, `"keep"` or `"drop"`. "Keep" records it without a turn, which is the start-quiet default |
+| `triage` | none | `(event, ctx) → { action: "deliver" \| "ignore", urgency?, reason }`. Unsure must return `deliver` |
+| `routeKey` | the source pack's default | `(event) → string`. A rule can override it per event |
+| `batch.settleMs` | 2,000 ms (the earlier engine's `INBOX_BATCH_MS`; docs/defaults.md has the load test) | Wait this long after the last event on a route before delivering |
+| `batch.maxWaitMs` | 30,000 ms, unmeasured | Deliver even if events keep arriving |
+| `batch.maxEvents` | 50, unmeasured | Split a batch bigger than this |
+| `retry` | 5 attempts with backoff (the earlier engine's outbox engine) | For delivery and dispatch |
+| `spend.turnsPerRoutePerHour`, `spend.turnsPerSourcePerHour` | none (off) | Hold and later batch events beyond these. The source budget spans routes, so batches are counted under a per-tenant spend lock while it is set |
+| `tenancy` | off | `{ from: (req) => tenantId }` to turn it on |
+| `retention.payloadDays` | open question in PLAN | How long payloads are kept; metadata is kept longer |
+| `production` | **required** | Refuses `allowUnsigned` when true |
+| `redact` | none | `(event) → event` before storage |
+| `maxBodyBytes` | 1 MiB, unmeasured | A bigger webhook body is refused with `too_large` before it is verified |
+| `leases.classifyMs` | 30 s, unmeasured | How long a classify claim lasts before the sweep may take it over |
+| `triageTimeoutMs` | 10 s, unmeasured | A slower triage counts as unsure, so the event is delivered |
+| `enrichTimeoutMs` | 10 s, unmeasured | A slower `enrich` fails, and classify retries the event |
+| `deliveryTimeoutMs` | 60 s, unmeasured | A slower delivery is treated as failed and retried with the same batch id |
+| `autoDrain` | `true` | Classify and drain in the same process after `handle` acknowledges. With `false`, only `process`, `drain` and `sweep` do work |
+| `clock`, `ids`, `logger` | system clock, random ids, silent | For tests and logging |
+
+### Source packs
+
+Each pack comes from `@open-inbox/sources` or its subpath (`/linear`, `/resend-inbound`, `/posthog`, `/standard-webhooks`, `/timer`). A `secret` is required unless `allowUnsigned: true`, which production refuses. With tenancy, `secret` can be a map of tenant to secret; a request for a tenant missing from the map is refused with `tenant_mismatch`.
+
+| Pack | Options and defaults |
+|---|---|
+| `linear` | `secret`; `maxSkewMs` 60,000 (Linear's documented window). Events route by the issue's id, so a renamed or moved issue stays on one route. Only a person's change is `internal`; a bot's or a change with no actor is `untrusted`. The dedupe key is the webhook id, entity, action, id and `updatedAt`, so a retry under a new `Linear-Delivery` is kept once; whether Linear refreshes `updatedAt` on a retry isn't documented and is unverified against Linear |
+| `resendInbound` | `secret` (`whsec_...`); `apiKey` **required** (read received emails, sent only in `Authorization`); `trustedDomains` `[]` (exact sender domains; trusted mail turns untrusted in `enrich` unless DMARC passes and the From header's domain matches); `fetch` global; `maxEmailBytes` 1 MiB (unmeasured: a guess at a large text email; bigger mail is stored untrusted with `emailTooLarge` and no body); `maxSkewMs` 300,000 (Svix libraries' tolerance). The text body is kept and the html dropped when both exist. A reply joins its thread's route by `References`, which an outside sender can write, so treat a thread's route as a grouping, not as proof the mail belongs there; the mail itself stays untrusted |
+| `posthog` | `secret`; `signing` `"header"` (the secret in a header you add to the destination) or `"standard-webhooks"` (`secret` is a `whsec_...`); `header` `x-posthog-secret` (our name: PostHog documents no signing of its own); `routeKey` `posthog:<event>`; `trust` `"untrusted"` (raise to `"internal"` only for a destination that sends your own alerts, since a project's events can come from anyone's browser); `maxSkewMs` 300,000 |
+| `standardWebhooks` | `name` **required**; `secret` (`whsec_...`); `toEvent` (may lower trust, never raise it); `trust` `"untrusted"`; `routeKey`; `maxSkewMs` 300,000 |
+| `timer` | `name` `timer`; `routeKey`. Refuses HTTP; build events with `pack.occurrence(schedule, at)` and `inbox.ingest`. Pass the scheduled slot time as `at`, not the time the job ran, so a retried run dedupes onto the same event |
+
+### Outbox
+
+`openOutbox(options)` from `@open-inbox/outbox`. `outbox.send(...)` only enqueues, once per `(tenant, idempotencyKey)`; `outbox.dispatch()` and `outbox.sweep()` run the policies and send. Run `sweep` on a schedule (the eve adapter's sweep does).
+
+| Option | Default | What it does |
+|---|---|---|
+| `storage` | **required** | `postgresOutbox(pool, { schema })` from `@open-inbox/postgres` (the `outbox` tables `migrate` makes; `lockLeaseMs`, default 30 s and unmeasured, is how long a dead process leaves a recipient busy; keep the processes' clocks in sync, since claims are timed by them), `memoryOutboxStorage()` for tests, or your own `OutboxStorage` (its doc comments are the contract, and `testing/conformance` checks it) |
+| `destinations` | **required** | Named dispatchers, e.g. `slack: slackDispatcher({ token })`, `email: resendDispatcher({ apiKey, from })`, `hooks: webhookDispatcher({ url, secret })` |
+| `requiresApproval` | `["email"]` | Destination names or dispatcher kinds that wait for a person's yes |
+| `approve` | none; **required** if any configured destination requires approval | `(message) → Promise<"yes" \| "no" \| "pending">`. See "Approval" below |
+| `quietHours` | none | `[{ destination?, recipient?, timeZone, start, end }]`: an IANA zone and local hours; `end < start` ends the next day. The most specific rule wins |
+| `pacing` | 1 per 15 minutes per recipient (the earlier engine's `pacingMs`), unmeasured | `{ messages, perMs }`, or `false` to turn pacing and digests off |
+| `digestAfterMs` | 1 hour (the earlier engine's), unmeasured | Over-pace messages wait this long from the first one held, then go as one digest |
+| `startQuiet` | 5 a day for the first 14 days of a destination and recipient, unmeasured | `{ perDay, days }` or `false`: the article's "start quiet and earn attention" |
+| `beforeSend` | none | `(message) → message or Refusal`: the app's own checks. It may change `body` and `subject` |
+| `formatDigest` | bodies joined by a blank line | `(messages) → { body, subject, meta }` |
+| `retry` | 5 attempts with backoff (the earlier engine's outbox engine) | `{ attempts, baseMs, maxMs }`; then the dead letter |
+| `leaseMs` | 60 s, unmeasured | How long a claim lasts before another process may take the message over |
+| `sendTimeoutMs` | 30 s or half of `leaseMs`, whichever is less, unmeasured | How long one dispatcher call may run. It must be under `leaseMs`, so no one else claims a message mid-send. The dispatcher's `signal` aborts then, and the send is retried |
+| `tenancy` | `false` | When `true`, every call names its tenant |
+| `clock`, `ids`, `logger` | system clock, random ids, silent | For tests and logging. Logs carry ids, destinations, statuses and reasons; never bodies, recipients or keys |
+
+**Policies run in this order:** `beforeSend` → approval → quiet hours → pacing and digest → start-quiet budget → dispatch. Every decision is written on the row: `sent`, `held` (with `reason` and `notBefore`), `refused`, `waiting_approval`, `declined`, `merged`, `failed`, `dead`. `beforeSend` and approval run once per message, unless they throw: then the message waits with `reason: "check_failed"` and is checked again, up to `retry.attempts` times. Quiet hours and the start-quiet budget are checked every time a message comes due, retries included. `urgency: "high"` and approved messages skip pacing and digests, not the other policies.
+
+**Digests.** A message to a recipient who had `pacing.messages` messages in the last `pacing.perMs`, or who already has a digest waiting, is held with `reason: "pacing"` until the first held message plus `digestAfterMs`. All of them come due together and go as one `kind: "digest"` row; the members become `merged` and point to it. Messages a person approved never go into a digest, since they approved those words alone.
+
+**Approval.** `approve` answers `"yes"` (send), `"no"` (declined for good) or `"pending"`. Pending parks the message in `waiting_approval` with its final body, and nothing sends it until the app calls `outbox.decide({ tenant, id, answer: "yes" | "no", by })`, for example when a person answers in Slack or eve's human-in-the-loop resumes. A yes queues the message and dispatches it at once; a second answer returns `null`. A `decide` that lands while `approve` is still running counts. There is no timeout: an unanswered message waits.
+
+**Idempotency.** `idempotencyKey` is up to 256 characters. Sending again with the same key and the same content returns the first message; with other content it's refused. Dispatchers get `providerKey(message)`, a SHA-256 of the tenant and key, the same on every retry. Resend gets it as the `Idempotency-Key` header, which Resend keeps for 24 hours; a webhook gets a `webhook-id` made from it. Slack takes no key, so a lost Slack response can mean a repeat post.
+
+### eve adapter
+
+| Option | Default | What it does |
+|---|---|---|
+| `destination` | **required** | `(route, events) → { channel, target }` for a new conversation, e.g. a Slack thread in an inbox channel |
+| `auth` | the schedule's `appAuth`, else eve's app principal | Who the turn runs as |
+| `turnPolicy` | `"queue"`; `"steer"` if any event is urgent | `({ batch, events, route }) → "queue" \| "steer"`: how a batch treats a running turn |
+| `format` | built-in | `({ batch, events, route }) → message`: how events read to the model. The built-in one labels each event's trust and fences untrusted payloads in a random tag the model is told not to obey |
+| `sweepCron` | every minute | The sweep schedule (five fields) |
+| `channelPath` | `/eve/v1/inbox` | Where the source routes are mounted; must start with `/eve/v1/` |
+
+```ts
+const eve = eveRuntime({ destination: (route) => ({ channel: slack, target: { channelId: "C0..." } }) });
+export const inbox = openInbox({ ..., runtime: eve });
+// agent/channels/inbox.ts
+export default eve.channel(inbox);
+// agent/schedules/inbox-sweep.ts
+export default eve.sweep(inbox, { outbox });
+// agent/tools/outbox__send.ts
+export default outboxSendTool(outbox, { destinations: ["slack"] });
+```
+
+**Delivery.** A route with no session starts one with `to(channel, target).send`. A route with a session continues it by id. The idempotency key is `open-inbox:<tenant>:<batch id>`, so a retried batch is one turn. A session eve reports as stranded or ended is ended (if stranded) and replaced by a new one, once, and the batch isn't failed for it.
+
+**Handles.** eve lends `to` and `attachSession` only inside a request or a schedule run. The channel's routes and the sweep schedule bind them, and timer-driven drains in the same process reuse them. Until the first inbox request or sweep after a restart, a batch waits with `EveNotBoundError` and is tried again every `retry.baseMs` without using up an attempt, so mount the sweep: it runs every minute. eve lends `attachSession` only to requests, so a route with a session whose next batch is driven by the sweep before any inbox request reaches the process starts a new session, and the route moves to it.
+
+**Destinations must be stable.** eve dedupes idempotency keys within one session. If a batch was accepted but the process stopped before recording it, and that session then ended, the retry starts a new session and the batch is delivered again. `destination` should give the same address for the same route so the new session is found by key; Slack's channel targets do.
+
+**`outboxSendTool`** gives the agent one tool that enqueues through the outbox and dispatches at once. Its idempotency key is the session id and tool call id, so a retried tool call sends once. It refuses a destination not in its list. `tenant` is a string or `({ sessionId }) → string`. The model can mark a message urgent, which skips pacing and digests, only with `allowUrgent: true`. Approval and budgets still apply: a customer email comes back `waiting_approval`.
+
+**Formatting.** The default `format` puts each untrusted event's head (type, subject, sender) and payload inside a fence with a random tag, and flattens line breaks in every head field, so a sender's name can't start a fake event.
+
+## 4. Extension points
+
+| Interface | Built-ins | Write your own when… |
+|---|---|---|
+| `SourcePack` | linear, resend-inbound, posthog, standard-webhooks, timer | a source we don't ship |
+| `RuntimeAdapter` | eve, callback | another agent runtime |
+| `Dispatcher` | slack, resend, webhook | another delivery channel |
+| `Storage` | memory, Postgres | another database |
+| `Engine` | Postgres; DBOS later | another queue or workflow engine |
+
+**Events:** `inbox.on("received" | "dropped" | "delivered" | "failed" | "sent" | "held", handler)` for telemetry. OpenTelemetry spans are emitted when a tracer is passed.

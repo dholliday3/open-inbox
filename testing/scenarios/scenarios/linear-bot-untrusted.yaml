@@ -1,0 +1,15 @@
+id: linear-bot-untrusted
+description: An issue an integration created is untrusted; a person's is internal. The runtime gets that label, and eve's message marks the bot's issue UNTRUSTED.
+sources: [linear]
+eve: true
+runtime: eve
+timeline:
+  - { at: 0s, webhook: { source: linear, fixture: issue-created, id: bot1, issue: ENG-3, bot: true } }
+  - { at: 0s, webhook: { source: linear, fixture: issue-created, id: ada1, issue: ENG-4 } }
+expect:
+  deliveries:
+    - { route: "linear:issue:ENG-3", events: [bot1], trust: untrusted }
+    - { route: "linear:issue:ENG-4", events: [ada1], trust: internal }
+  ledger:
+    bot1: { trust: untrusted }
+    ada1: { trust: internal }

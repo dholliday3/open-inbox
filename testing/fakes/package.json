@@ -1,0 +1,16 @@
+{
+  "name": "@open-inbox/fakes",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": {
+      "open-inbox-source": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@open-inbox/core": "workspace:*"
+  }
+}

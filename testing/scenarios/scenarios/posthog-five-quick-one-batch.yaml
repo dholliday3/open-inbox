@@ -1,0 +1,14 @@
+id: posthog-five-quick-one-batch
+description: Five quick PostHog events of one kind arrive as one batch on one route. PostHog events are untrusted by default.
+sources: [posthog]
+timeline:
+  - { at: 0s, webhook: { source: posthog, fixture: event, id: e1 } }
+  - { at: 200ms, webhook: { source: posthog, fixture: event, id: e2 } }
+  - { at: 400ms, webhook: { source: posthog, fixture: event, id: e3 } }
+  - { at: 600ms, webhook: { source: posthog, fixture: event, id: e4 } }
+  - { at: 800ms, webhook: { source: posthog, fixture: event, id: e5 } }
+expect:
+  deliveries:
+    - { route: "posthog:$exception", events: [e1, e2, e3, e4, e5] }
+  ledger:
+    e1: { trust: untrusted }

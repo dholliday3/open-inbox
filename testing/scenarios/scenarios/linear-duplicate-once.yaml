@@ -1,0 +1,13 @@
+id: linear-duplicate-once
+description: A provider retry of the same event is recorded once, counted, and delivered once.
+sources: [linear]
+eve: true
+timeline:
+  - { at: 0s, webhook: { source: linear, fixture: issue-created, id: c1, issue: ENG-1 } }
+  - { at: 1s, webhook: { source: linear, fixture: issue-created, id: c1, issue: ENG-1 } }
+  - { at: 30s, webhook: { source: linear, fixture: issue-created, id: c1, issue: ENG-1 } }
+expect:
+  deliveries:
+    - { route: "linear:issue:ENG-1", events: [c1] }
+  ledger:
+    c1: { duplicates: 2, status: delivered }

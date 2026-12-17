@@ -1,0 +1,30 @@
+{
+  "name": "@open-inbox/bench",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "open-inbox-bench": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "open-inbox-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "load": "node dist/cli.js load",
+    "triage": "node dist/cli.js triage"
+  },
+  "dependencies": {
+    "@open-inbox/core": "workspace:*",
+    "@open-inbox/postgres": "workspace:*",
+    "@open-inbox/sources": "workspace:*",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
+  }
+}

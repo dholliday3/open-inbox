@@ -1,0 +1,48 @@
+{
+  "name": "@open-inbox/sources",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "open-inbox-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./linear": {
+      "open-inbox-source": "./src/linear.ts",
+      "types": "./dist/linear.d.ts",
+      "default": "./dist/linear.js"
+    },
+    "./resend-inbound": {
+      "open-inbox-source": "./src/resend-inbound.ts",
+      "types": "./dist/resend-inbound.d.ts",
+      "default": "./dist/resend-inbound.js"
+    },
+    "./posthog": {
+      "open-inbox-source": "./src/posthog.ts",
+      "types": "./dist/posthog.d.ts",
+      "default": "./dist/posthog.js"
+    },
+    "./standard-webhooks": {
+      "open-inbox-source": "./src/standard-webhooks.ts",
+      "types": "./dist/standard-webhooks.d.ts",
+      "default": "./dist/standard-webhooks.js"
+    },
+    "./timer": {
+      "open-inbox-source": "./src/timer.ts",
+      "types": "./dist/timer.d.ts",
+      "default": "./dist/timer.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@open-inbox/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@open-inbox/fakes": "workspace:*"
+  }
+}

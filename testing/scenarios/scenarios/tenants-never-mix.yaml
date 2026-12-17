@@ -1,0 +1,20 @@
+id: tenants-never-mix
+description: The same Linear issue, byte for byte, in two tenants is two ledgers, two routes and two sessions; neither dedupes the other.
+sources: [linear]
+tenants: [acme, globex]
+timeline:
+  - {
+      at: 0s,
+      webhook: { source: linear, fixture: issue-created, id: a, issue: ENG-1, version: 0, tenant: acme },
+    }
+  - {
+      at: 0s,
+      webhook: { source: linear, fixture: issue-created, id: g, issue: ENG-1, version: 0, tenant: globex },
+    }
+expect:
+  deliveries:
+    - { route: "linear:issue:ENG-1", tenant: acme, events: [a] }
+    - { route: "linear:issue:ENG-1", tenant: globex, events: [g] }
+  ledger:
+    a: { duplicates: 0, tenant: acme }
+    g: { duplicates: 0, tenant: globex }

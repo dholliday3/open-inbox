@@ -1,0 +1,8 @@
+packages:
+  - packages/*
+  - testing/*
+  - examples/*
+
+ignoredOptionalDependencies:
+  - "@mongodb-js/zstd"
+  - "node-liblzma"

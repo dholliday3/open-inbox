@@ -1,0 +1,10 @@
+id: unsigned-allowed-outside-production
+description: Outside production an unsigned source takes requests with no signature (local development only).
+sources: [posthog]
+allowUnsigned: [posthog]
+production: false
+timeline:
+  - { webhook: { source: posthog, fixture: event, id: p, unsigned: true } }
+expect:
+  deliveries:
+    - { route: "posthog:$exception", events: [p] }

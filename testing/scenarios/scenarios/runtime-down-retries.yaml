@@ -1,0 +1,12 @@
+id: runtime-down-retries
+description: While the runtime is down the batch retries with backoff (three failed calls), and once it's back it lands once.
+sources: [linear]
+timeline:
+  - { at: 0s, runtime: down }
+  - { at: 0s, webhook: { source: linear, fixture: issue-created, id: c1, issue: ENG-1 } }
+  - { at: 6s, runtime: up }
+expect:
+  deliveries:
+    - { route: "linear:issue:ENG-1", events: [c1] }
+  ledger:
+    c1: { status: delivered, attempts: 4 }

@@ -1,0 +1,18 @@
+id: email-spoofed-colleague
+description: Mail claiming a trusted domain that fails DMARC is untrusted; a real colleague's is internal.
+sources: [resend-inbound]
+trustedDomains: [example.test]
+timeline:
+  - { at: 0s, webhook: { source: resend-inbound, fixture: email, id: real, from: "Ann <ann@example.test>" } }
+  - {
+      at: 0s,
+      webhook:
+        { source: resend-inbound, fixture: email, id: fake, from: "Ann <ann@example.test>", spoof: true },
+    }
+expect:
+  deliveries:
+    - { route: "email:thread:real", events: [real] }
+    - { route: "email:thread:fake", events: [fake] }
+  ledger:
+    real: { trust: internal }
+    fake: { trust: untrusted }

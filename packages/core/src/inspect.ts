@@ -1,0 +1,43 @@
+import type { Storage } from "./interfaces.js";
+import type { Batch, EventStatus, InboxEvent, Route } from "./types.js";
+
+export interface InspectQuery {
+  tenant?: string;
+  routeKey?: string;
+  source?: string;
+  status?: EventStatus[];
+  eventIds?: string[];
+  limit?: number;
+}
+
+export interface Inspection {
+  events: InboxEvent[];
+  batches: Batch[];
+  route: Route | null;
+}
+
+/** What arrived for one tenant, what was decided and why, and the batches it went out in. */
+export async function inspectLedger(
+  storage: Storage,
+  tenant: string,
+  query: Omit<InspectQuery, "tenant"> = {},
+): Promise<Inspection> {
+  const limit = query.limit ?? 100;
+  const events = await storage.listEvents({
+    tenant,
+    ...(query.routeKey !== undefined ? { routeKey: query.routeKey } : {}),
+    ...(query.source !== undefined ? { source: query.source } : {}),
+    ...(query.status !== undefined ? { status: query.status } : {}),
+    ...(query.eventIds !== undefined ? { eventIds: query.eventIds } : {}),
+    limit,
+  });
+  const batchIds = [...new Set(events.flatMap((e) => (e.batchId ? [e.batchId] : [])))];
+  const batches =
+    query.routeKey !== undefined
+      ? await storage.listBatches({ tenant, routeKey: query.routeKey, limit })
+      : batchIds.length > 0
+        ? await storage.listBatches({ tenant, batchIds })
+        : [];
+  const route = query.routeKey !== undefined ? await storage.getRoute(tenant, query.routeKey) : null;
+  return { events, batches, route };
+}
