@@ -413,6 +413,42 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
       }
     },
 
+    async withSpendLock<T>(tenant: string, fn: () => Promise<T>): Promise<T> {
+      const key = JSON.stringify(["open-inbox-spend", schema, tenant]);
+      const h = held.getStore();
+      if (h?.open) {
+        await query("select pg_advisory_lock(hashtextextended($1, 0))", [key]);
+        try {
+          return await fn();
+        } finally {
+          await query("select pg_advisory_unlock(hashtextextended($1, 0))", [key]);
+        }
+      }
+      const client = await pool.connect();
+      let lost: Error | undefined;
+      try {
+        await client.query("select pg_advisory_lock(hashtextextended($1, 0))", [key]);
+        const own: Held = { client, open: true, queue: Promise.resolve() };
+        try {
+          return await held.run(own, fn);
+        } finally {
+          let last: Promise<unknown>;
+          do {
+            last = own.queue;
+            await last;
+          } while (last !== own.queue);
+          own.open = false;
+          await client
+            .query("select pg_advisory_unlock(hashtextextended($1, 0))", [key])
+            .catch((error: Error) => {
+              lost = error;
+            });
+        }
+      } finally {
+        client.release(lost ?? false);
+      }
+    },
+
     async pendingEvents(tenant, routeKey) {
       const { rows } = await query<EventRow>(
         `select ${EVENT_COLUMNS} from ${s}.events

@@ -46,6 +46,7 @@ export function memoryStorage(): Storage {
   const routes = new Map<string, Route>();
   const versions = new Map<string, string>();
   const locks = new Set<string>();
+  const spendLocks = new Map<string, Promise<void>>();
   const copy = <T>(value: T): T => structuredClone(value);
 
   const eventIn = (tenant: string, id: string) => {
@@ -120,6 +121,21 @@ export function memoryStorage(): Storage {
         return { acquired: true, value: await fn() };
       } finally {
         locks.delete(key);
+      }
+    },
+
+    async withSpendLock<T>(tenant: string, fn: () => Promise<T>): Promise<T> {
+      const before = spendLocks.get(tenant) ?? Promise.resolve();
+      const run = before.then(fn);
+      const tail = run.then(
+        () => {},
+        () => {},
+      );
+      spendLocks.set(tenant, tail);
+      try {
+        return await run;
+      } finally {
+        if (spendLocks.get(tenant) === tail) spendLocks.delete(tenant);
       }
     },
 

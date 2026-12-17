@@ -733,27 +733,33 @@ export function openInbox(options: InboxOptions): Inbox {
         ...eligible.filter((e) => e.urgency === "high"),
         ...eligible.filter((e) => e.urgency !== "high"),
       ];
-      const keep = (await heldBySpend(tenant, routeKey, urgentFirst.slice(0, o.batch.maxEvents), now)).sort(
-        byTime,
-      );
-      if (keep.length === 0) continue;
-
-      const batch: Batch = {
-        id: o.ids(),
-        tenant,
-        routeKey,
-        eventIds: keep.map((e) => e.id),
-        sources: [...new Set(keep.map((e) => e.source))],
-        urgency: keep.some((e) => e.urgency === "high") ? "high" : "normal",
-        status: "delivering",
-        attempts: 0,
-        createdAt: now,
-        nextAttemptAt: null,
-        deliveredAt: null,
-        error: null,
-        sessionId: route.sessionId,
-      };
-      await storage.createBatch(batch);
+      // The source budget spans routes, so counting and creating the batch happen under the tenant's spend lock.
+      const guard = <T>(fn: () => Promise<T>) =>
+        o.spend.turnsPerSourcePerHour === undefined ? fn() : storage.withSpendLock(tenant, fn);
+      const batch = await guard(async () => {
+        const keep = (
+          await heldBySpend(tenant, routeKey, urgentFirst.slice(0, o.batch.maxEvents), clock.now())
+        ).sort(byTime);
+        if (keep.length === 0) return null;
+        const created: Batch = {
+          id: o.ids(),
+          tenant,
+          routeKey,
+          eventIds: keep.map((e) => e.id),
+          sources: [...new Set(keep.map((e) => e.source))],
+          urgency: keep.some((e) => e.urgency === "high") ? "high" : "normal",
+          status: "delivering",
+          attempts: 0,
+          createdAt: clock.now(),
+          nextAttemptAt: null,
+          deliveredAt: null,
+          error: null,
+          sessionId: route.sessionId,
+        };
+        await storage.createBatch(created);
+        return created;
+      });
+      if (!batch) continue;
       const events = (await storage.getEvents(tenant, batch.eventIds))
         .filter((e) => e.batchId === batch.id)
         .sort(byTime);

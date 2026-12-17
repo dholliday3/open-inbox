@@ -65,6 +65,10 @@ describe("triage", () => {
 
   it("delivers when triage takes longer than its timeout, and aborts it", async () => {
     let aborted = false;
+    let started: () => void = () => {};
+    const called = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     const { inbox, clock, delivered } = make({
       triageTimeoutMs: 500,
       triage: (_event, { signal }) =>
@@ -72,11 +76,12 @@ describe("triage", () => {
           signal.addEventListener("abort", () => {
             aborted = true;
           });
+          started();
         }),
     });
     await inbox.ingest(incoming("slow", { subject: "ENG-1" }), { source: "test" });
-    // The triage call is still open, so let the clock run without waiting for the inbox to go idle.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The triage call stays open, so run the clock without waiting for the inbox to go idle.
+    await called;
     await clock.advance(500);
     await clock.advance(60_000, inbox);
     expect(aborted).toBe(true);
@@ -140,12 +145,30 @@ describe("spend guard", () => {
     expect(delivered().slice(1).flat().sort()).toEqual(["b", "c"]);
   });
 
-  it("lets urgent events past the budget", async () => {
+  it("lets urgent events past the budget and still holds the rest", async () => {
     const { inbox, clock, delivered } = make({ spend: { turnsPerRoutePerHour: 1 }, triage: fakeTriage });
     await inbox.ingest(incoming("a", { subject: "ENG-1" }), { source: "test" });
     await clock.advance(2_000, inbox);
+    await inbox.ingest(incoming("q", { subject: "ENG-1" }), { source: "test" });
     await inbox.ingest(incoming("p", { type: "page", subject: "ENG-1" }), { source: "test" });
     await clock.advance(2_000, inbox);
     expect(delivered()).toEqual([["a"], ["p"]]);
+    expect(await eventOf(inbox, "q")).toMatchObject({
+      status: "pending",
+      reason: "triage:worth a look; held:over_budget_route",
+    });
+    await clock.advance(3_600_000, inbox);
+    expect(delivered()).toEqual([["a"], ["p"], ["q"]]);
+  });
+
+  it("spends a source's last turn once when two routes are due at the same moment", async () => {
+    const { inbox, clock, delivered } = make({ spend: { turnsPerSourcePerHour: 1 } });
+    await inbox.ingest(incoming("b", { subject: "ENG-2" }), { source: "test" });
+    await inbox.ingest(incoming("c", { subject: "ENG-3" }), { source: "test" });
+    await inbox.idle();
+    // Fire both settle timers together, as a real clock would, before either drain finishes.
+    await clock.advance(5_000);
+    await inbox.idle();
+    expect(delivered()).toHaveLength(1);
   });
 });

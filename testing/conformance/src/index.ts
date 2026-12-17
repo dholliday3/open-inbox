@@ -280,6 +280,47 @@ export function storageConformance(
       });
     });
 
+    it("makes a second spend lock wait, inside a route lock or not, and frees it when fn throws", async () => {
+      const s = await makeStorage();
+      const t = other(s);
+      const order: string[] = [];
+      let release: () => void = () => {};
+      let entered: () => void = () => {};
+      const inside = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const first = s.withRouteLock("a", "r1", () =>
+        s.withSpendLock("a", async () => {
+          entered();
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          order.push("first");
+        }),
+      );
+      await inside;
+      const second = t.withSpendLock("a", async () => {
+        order.push("second");
+      });
+      const otherTenant = t.withSpendLock("b", async () => {
+        order.push("other tenant");
+      });
+      await otherTenant;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(order).toEqual(["other tenant"]);
+      release();
+      await first;
+      await second;
+      expect(order).toEqual(["other tenant", "first", "second"]);
+
+      await expect(
+        s.withSpendLock("a", async () => {
+          throw new Error("count failed");
+        }),
+      ).rejects.toThrow("count failed");
+      expect(await t.withSpendLock("a", async () => "after")).toBe("after");
+    });
+
     it("createBatch moves the batch's pending events to delivering and leaves the rest", async () => {
       const s = await makeStorage();
       const a = sampleEvent({ routeKey: "r", status: "pending", notBefore: at(1) });
