@@ -11,10 +11,10 @@ describe.skipIf(!databaseUrl)("postgres outbox", () => {
     "postgres",
     async () => {
       const schema = await freshSchema(db as NonNullable<typeof db>);
-      const storage = postgresOutbox(db as NonNullable<typeof db>, { schema });
+      const storage = postgresOutbox(db as NonNullable<typeof db>, { schema, lockLeaseMs: 300 });
       schemaOf.set(storage, schema);
       return storage;
     },
-    { reopen: (s) => postgresOutbox(pool(), { schema: schemaOf.get(s) as string }) },
+    { reopen: (s) => postgresOutbox(pool(), { schema: schemaOf.get(s) as string, lockLeaseMs: 300 }) },
   );
 });

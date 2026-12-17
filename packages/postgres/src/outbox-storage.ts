@@ -1,4 +1,5 @@
-import type { JsonObject, Urgency } from "@open-inbox/core";
+import { randomUUID } from "node:crypto";
+import { type JsonObject, OpenInboxError, type Urgency } from "@open-inbox/core";
 import type {
   Approval,
   OutboxExpectation,
@@ -14,6 +15,11 @@ import { checkSchemaName, DEFAULT_SCHEMA, quote } from "./schema.js";
 export interface PostgresOutboxOptions {
   /** The schema `migrate` made. Default `open_inbox`. */
   schema?: string;
+  /**
+   * How long a recipient lock lasts unless renewed; it's renewed every third of this while held. A process
+   * that dies leaves its recipients busy this long. Default 30 s, unmeasured. At least 100 ms.
+   */
+  lockLeaseMs?: number;
 }
 
 interface OutboxRow {
@@ -111,13 +117,21 @@ function expectation(expect: OutboxExpectation, from: number): { sql: string; va
 }
 
 /**
- * Outbox storage in Postgres, in the `outbox` table that `migrate` makes. Row changes are guarded by their
- * `where` clause, claims use `for update skip locked`, and a recipient lock is a session advisory lock, so
- * it goes with the connection if the process dies. Each lock holds one pooled connection while it sends.
+ * Outbox storage in Postgres, in the `outbox` tables that `migrate` makes. Row changes are guarded by their
+ * `where` clause and claims use `for update skip locked`. A recipient lock is a leased row, timed by the
+ * database's clock, so it holds no connection and lapses if its process dies. Works through PgBouncer.
+ * Claims are timed by the outbox's clock, so keep the processes' clocks in sync.
  */
 export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}): OutboxStorage {
   const schema = checkSchemaName(options.schema ?? DEFAULT_SCHEMA);
+  const lockLeaseMs = options.lockLeaseMs ?? 30_000;
+  if (!Number.isInteger(lockLeaseMs) || lockLeaseMs < 100) {
+    throw new OpenInboxError("config_error", "lockLeaseMs must be a whole number of ms, at least 100.", [
+      "lockLeaseMs",
+    ]);
+  }
   const t = `${quote(schema)}.outbox`;
+  const locks = `${quote(schema)}.outbox_locks`;
 
   async function tx<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await pool.connect();
@@ -152,6 +166,8 @@ export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}):
     },
 
     async claim({ now, leaseUntil, token, limit, tenant, ids }) {
+      if (ids && tenant === undefined)
+        throw new OpenInboxError("config_error", "A claim by ids needs a tenant.");
       // By id it waits for a row another update holds, so `decide`'s dispatch doesn't skip its own message.
       const { rows } = await pool.query<OutboxRow & { seq: string }>(
         `with picked as (
@@ -201,7 +217,8 @@ export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}):
     async mergeDigest(digest, memberIds, token) {
       return tx(async (client) => {
         const held = await client.query(
-          `select id from ${t} where tenant = $1 and id = any($2::text[]) and claim_token = $3 for update`,
+          `select id from ${t} where tenant = $1 and id = any($2::text[]) and claim_token = $3
+           ${ORDER} for update`,
           [digest.tenant, memberIds, token],
         );
         if (held.rowCount !== new Set(memberIds).size) return false;
@@ -245,32 +262,40 @@ export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}):
       recipient: string,
       fn: () => Promise<T>,
     ): Promise<OutboxLockResult<T>> {
-      const key = JSON.stringify(["open-inbox:outbox", schema, tenant, destination, recipient]);
-      const client = await pool.connect();
-      let lost: Error | undefined;
-      const onError = (error: Error) => {
-        lost = error;
-      };
-      client.on("error", onError);
-      let locked = false;
+      const holder = randomUUID();
+      const key = [tenant, destination, recipient, holder, lockLeaseMs];
+      const { rowCount } = await pool.query(
+        `insert into ${locks} as l (tenant, destination, recipient, holder, lease_until)
+         values ($1, $2, $3, $4, now() + $5 * interval '1 millisecond')
+         on conflict (tenant, destination, recipient) do update
+           set holder = excluded.holder, lease_until = excluded.lease_until
+           where l.lease_until <= now()`,
+        key,
+      );
+      if (rowCount !== 1) return { acquired: false };
+      const renew = setInterval(
+        () => {
+          pool
+            .query(
+              `update ${locks} set lease_until = now() + $5 * interval '1 millisecond'
+             where tenant = $1 and destination = $2 and recipient = $3 and holder = $4`,
+              key,
+            )
+            .catch(() => {});
+        },
+        Math.floor(lockLeaseMs / 3),
+      );
+      renew.unref();
       try {
-        const { rows } = await client.query<{ ok: boolean }>(
-          "select pg_try_advisory_lock(hashtextextended($1, 0)) as ok",
-          [key],
-        );
-        locked = rows[0]?.ok === true;
-        if (!locked) return { acquired: false };
         return { acquired: true, value: await fn() };
       } finally {
-        if (locked && !lost) {
-          await client
-            .query("select pg_advisory_unlock(hashtextextended($1, 0))", [key])
-            .catch((error: Error) => {
-              lost = error;
-            });
-        }
-        client.off("error", onError);
-        client.release(lost ?? false);
+        clearInterval(renew);
+        await pool
+          .query(
+            `delete from ${locks} where tenant = $1 and destination = $2 and recipient = $3 and holder = $4`,
+            key.slice(0, 4),
+          )
+          .catch(() => {});
       }
     },
 

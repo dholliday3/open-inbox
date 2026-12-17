@@ -157,6 +157,15 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
         where status = 'sent';
       create index outbox_by_recipient on $s.outbox (tenant, destination, recipient, created_at, seq);
       create index outbox_by_time on $s.outbox (tenant, created_at, seq);
+
+      create table $s.outbox_locks (
+        tenant text not null,
+        destination text not null,
+        recipient text not null,
+        holder text not null,
+        lease_until timestamptz not null,
+        primary key (tenant, destination, recipient)
+      );
     `,
   },
 ];

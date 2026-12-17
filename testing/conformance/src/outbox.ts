@@ -103,7 +103,33 @@ export function outboxStorageConformance(
       const two = sampleMessage();
       await s.insert(one);
       await s.insert(two);
-      expect((await claimAt(s, 1e7, "t", { ids: [two.id] })).map((m) => m.id)).toEqual([two.id]);
+      expect((await claimAt(s, 1e7, "t", { tenant: "a", ids: [two.id] })).map((m) => m.id)).toEqual([two.id]);
+    });
+
+    it("claims by id within the tenant only, and refuses ids without a tenant", async () => {
+      const s = await make();
+      await s.insert(sampleMessage({ id: "same" }));
+      await s.insert(sampleMessage({ id: "same", tenant: "b" }));
+      expect((await claimAt(s, 1e7, "t", { tenant: "b", ids: ["same"] })).map((m) => m.tenant)).toEqual([
+        "b",
+      ]);
+      await expect(claimAt(s, 1e7, "t", { ids: ["same"] })).rejects.toThrow();
+    });
+
+    it("won't merge a digest whose member is in another tenant", async () => {
+      const s = await make();
+      const mine = sampleMessage({ status: "held" });
+      const theirs = sampleMessage({ status: "held", tenant: "b" });
+      await s.insert(mine);
+      await s.insert(theirs);
+      await claimAt(s, 1e7, "tok");
+      const digest = sampleMessage({
+        kind: "digest",
+        memberIds: [mine.id, theirs.id],
+        idempotencyKey: "digest:x",
+      });
+      expect(await s.mergeDigest(digest, [mine.id, theirs.id], "tok")).toBe(false);
+      expect((await s.list({ tenant: "b" }))[0]?.status).toBe("held");
     });
 
     it("updates only when every expectation matches", async () => {

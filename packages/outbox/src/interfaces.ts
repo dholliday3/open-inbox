@@ -66,7 +66,7 @@ export type OutboxLockResult<T> = { acquired: true; value: T } | { acquired: fal
 /**
  * Where the outbox keeps its rows. Every method takes the tenant, or filters by it; no row is ever read or
  * written across tenants. A Postgres implementation keeps these rules with row updates guarded by their
- * `WHERE` clause, `FOR UPDATE SKIP LOCKED` for claims and advisory locks for `withRecipientLock`.
+ * `WHERE` clause, `FOR UPDATE SKIP LOCKED` for claims and leased lock rows for `withRecipientLock`.
  */
 export interface OutboxStorage {
   /** Inserts unless `(tenant, idempotencyKey)` exists; a repeat only bumps `duplicates`. Returns the stored row. */
@@ -75,7 +75,7 @@ export interface OutboxStorage {
    * Claims up to `limit` messages, oldest first: any with no live claim (`leaseUntil` null or not after
    * `now`) that is `sending` (a dispatch that crashed), or `queued`, `held` or `failed` with `notBefore`
    * null or not after `now`. Sets `claimToken = token` and `leaseUntil`, and changes nothing else.
-   * Two callers never get the same message while its lease is live.
+   * Two callers never get the same message while its lease is live. `ids` comes with `tenant`.
    */
   claim(input: {
     now: Date;

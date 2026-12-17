@@ -42,6 +42,7 @@ export function memoryOutboxStorage(): OutboxStorage {
     },
 
     async claim({ now, leaseUntil, token, limit, tenant, ids }) {
+      if (ids && tenant === undefined) throw new Error("A claim by ids needs a tenant.");
       const pool = ids ? ids.flatMap((id) => rows.get(id) ?? []) : [...rows.values()];
       const t = now.getTime();
       const claimed: OutboxMessage[] = [];
