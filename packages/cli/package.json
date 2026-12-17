@@ -1,0 +1,29 @@
+{
+  "name": "@open-inbox/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": {
+      "open-inbox-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "open-inbox": "./dist/bin.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@open-inbox/core": "workspace:*",
+    "@open-inbox/postgres": "workspace:*",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "@open-inbox/fakes": "workspace:*",
+    "@open-inbox/sources": "workspace:*"
+  }
+}

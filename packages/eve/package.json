@@ -23,6 +23,9 @@
   "peerDependenciesMeta": {
     "@open-inbox/outbox": {
       "optional": true
+    },
+    "eve": {
+      "optional": true
     }
   },
   "devDependencies": {

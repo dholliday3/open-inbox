@@ -1,0 +1,61 @@
+{
+  "name": "open-inbox",
+  "version": "0.1.0",
+  "description": "An always-on inbox and outbox for AI agents, as a library on Postgres.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "open-inbox-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./pg": {
+      "open-inbox-source": "./src/pg.ts",
+      "types": "./dist/pg.d.ts",
+      "default": "./dist/pg.js"
+    },
+    "./sources": {
+      "open-inbox-source": "./src/sources.ts",
+      "types": "./dist/sources.d.ts",
+      "default": "./dist/sources.js"
+    },
+    "./outbox": {
+      "open-inbox-source": "./src/outbox.ts",
+      "types": "./dist/outbox.d.ts",
+      "default": "./dist/outbox.js"
+    },
+    "./eve": {
+      "open-inbox-source": "./src/eve.ts",
+      "types": "./dist/eve.d.ts",
+      "default": "./dist/eve.js"
+    }
+  },
+  "bin": {
+    "open-inbox": "./dist/bin.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@open-inbox/cli": "workspace:*",
+    "@open-inbox/core": "workspace:*",
+    "@open-inbox/eve": "workspace:*",
+    "@open-inbox/outbox": "workspace:*",
+    "@open-inbox/postgres": "workspace:*",
+    "@open-inbox/sources": "workspace:*"
+  },
+  "peerDependencies": {
+    "eve": "1.16.0"
+  },
+  "peerDependenciesMeta": {
+    "eve": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@open-inbox/fakes": "workspace:*",
+    "eve": "1.16.0"
+  }
+}
