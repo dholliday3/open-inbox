@@ -130,7 +130,7 @@ export function resendInbound(options: ResendInboundOptions): SourcePack {
       const response = await fetchFn(`${API}${encodeURIComponent(emailId)}`, {
         method: "GET",
         headers: { authorization: `Bearer ${apiKey}`, accept: "application/json" },
-        ...(context.signal ? { signal: context.signal } : {}),
+        signal: context.signal,
       });
       if (!response.ok) throw new Error(`Resend's received-emails API answered ${response.status}.`);
       const fetched: unknown = await response.json();

@@ -106,7 +106,10 @@ describe("resend-inbound", () => {
     });
     const enriching = resendInbound({ secret: SECRET, apiKey: API_KEY, fetch: api.fetch });
     const [event] = await accept(enriching, fake.emailReceived({ email_id: "email-1" }, { at: NOW }));
-    const result = await enriching.enrich?.(stored(event!), { now: NOW });
+    const result = await enriching.enrich?.(stored(event!), {
+      now: NOW,
+      signal: new AbortController().signal,
+    });
     const email = result?.payload?.email as JsonObject;
     expect(email.text).toBe("Hi, the invoice is wrong.");
     expect(email.raw).toBeUndefined();
@@ -118,7 +121,9 @@ describe("resend-inbound", () => {
   it("throws from enrich when the API fails, so the engine retries", async () => {
     const enriching = resendInbound({ secret: SECRET, apiKey: "wrong", fetch: fakeResendApi(API_KEY).fetch });
     const [event] = await accept(enriching, fake.emailReceived({}, { at: NOW }));
-    await expect(enriching.enrich?.(stored(event!), { now: NOW })).rejects.toThrow("401");
+    await expect(
+      enriching.enrich?.(stored(event!), { now: NOW, signal: new AbortController().signal }),
+    ).rejects.toThrow("401");
   });
 
   it("enrich can't raise trust, and lowers it when DMARC fails or the From header differs", async () => {
@@ -137,7 +142,7 @@ describe("resend-inbound", () => {
     const run = async (emailId: string, from: string) => {
       const [event] = await accept(enriching, fake.emailReceived({ email_id: emailId, from }, { at: NOW }));
       const before = stored(event!);
-      const result = await enriching.enrich?.(before, { now: NOW });
+      const result = await enriching.enrich?.(before, { now: NOW, signal: new AbortController().signal });
       return result?.trust ?? before.trust;
     };
     expect(await run("outside", "a@client.test")).toBe("untrusted");
@@ -162,7 +167,9 @@ describe("resend-inbound", () => {
       fake.emailReceived({ email_id: "reply", message_id: "<third@mail.client.test>" }, { at: NOW }),
     );
     const enriched = stored(reply!);
-    enriched.payload = (await enriching.enrich?.(enriched, { now: NOW }))?.payload ?? enriched.payload;
+    enriched.payload =
+      (await enriching.enrich?.(enriched, { now: NOW, signal: new AbortController().signal }))?.payload ??
+      enriched.payload;
     expect(enriching.routeKey?.(stored(original!))).toBe("email:thread:111-222-333@email.example.com");
     expect(enriching.routeKey?.(enriched)).toBe("email:thread:111-222-333@email.example.com");
   });
