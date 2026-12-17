@@ -64,22 +64,30 @@ export function posthog(options: PostHogOptions): SourcePack {
   if (options.routeKey !== undefined && typeof options.routeKey !== "function") {
     throw configError("posthog", "routeKey", "must be a function");
   }
-  const secret = readSecret("posthog", options);
-  const key =
-    secret !== undefined && signing === "standard-webhooks" ? decodeSecret("posthog", secret) : undefined;
+  const secretFor = readSecret("posthog", options);
+  const keyFor =
+    secretFor !== undefined && signing === "standard-webhooks"
+      ? readSecret("posthog", options, (secret) => decodeSecret("posthog", secret))
+      : undefined;
   const toleranceMs = readSkew("posthog", options.maxSkewMs, STANDARD_TOLERANCE_MS);
   const routeKey = options.routeKey;
 
   return {
     name: "posthog",
-    signed: secret !== undefined,
+    signed: secretFor !== undefined,
 
     verify(request) {
-      if (secret === undefined) return;
-      if (key !== undefined) {
-        verifyStandard(request, { source: "PostHog", key, prefix: "webhook", toleranceMs });
+      if (secretFor === undefined) return;
+      if (keyFor !== undefined) {
+        verifyStandard(request, {
+          source: "PostHog",
+          key: keyFor(request.tenant),
+          prefix: "webhook",
+          toleranceMs,
+        });
         return;
       }
+      const secret = secretFor(request.tenant);
       const given = request.headers.get(headerName) ?? "";
       if (!sameText(given, secret)) {
         throw new Refusal(

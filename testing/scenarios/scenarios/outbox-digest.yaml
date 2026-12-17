@@ -1,0 +1,21 @@
+id: outbox-digest
+description: Over the recipient's pace, later messages merge into one digest instead of three pings.
+sources: [linear]
+outbox:
+  destinations: [slack]
+  pacing: { messages: 1, per: 15m }
+  digestAfter: 15m
+until: 1h
+timeline:
+  - { at: 0s, send: { id: m1, destination: slack, recipient: U-daniel, body: "First." } }
+  - { at: 1m, send: { id: m2, destination: slack, recipient: U-daniel, body: "Second." } }
+  - { at: 2m, send: { id: m3, destination: slack, recipient: U-daniel, body: "Third." } }
+  - { at: 3m, send: { id: m4, destination: slack, recipient: U-daniel, body: "Fourth." } }
+expect:
+  outbox:
+    m1: { status: sent }
+    m2: { status: merged }
+    m4: { status: merged }
+  sent:
+    - { recipient: U-daniel, messages: [m1] }
+    - { recipient: U-daniel, kind: digest, messages: [m2, m3, m4] }

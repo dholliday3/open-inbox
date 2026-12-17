@@ -1,0 +1,8 @@
+id: refuse-unknown-source
+description: A request to a source the inbox doesn't have is refused.
+sources: [linear]
+timeline:
+  - { webhook: { source: linear, fixture: issue-created, id: l, unknownSource: true } }
+expect:
+  refused: { l: unknown_source }
+  deliveries: []

@@ -1,25 +1,56 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { type JsonObject, type JsonValue, OpenInboxError } from "@open-inbox/core";
+import { type JsonObject, type JsonValue, OpenInboxError, Refusal } from "@open-inbox/core";
+
+/** One signing secret, or one per tenant (`{ acme: "...", globex: "..." }`). */
+export type Secret = string | Readonly<Record<string, string>>;
 
 /** A signing secret is required unless the pack is built with `allowUnsigned: true` (refused in production). */
 export type SecretOptions =
-  { secret: string; allowUnsigned?: false } | { secret?: string; allowUnsigned: true };
+  { secret: Secret; allowUnsigned?: false } | { secret?: Secret; allowUnsigned: true };
 
 export function configError(source: string, field: string, problem: string): OpenInboxError {
   return new OpenInboxError("config_error", `The ${source} source's ${field} ${problem}.`, [field]);
 }
 
-/** Returns the secret, or undefined for an unsigned pack; throws a config error when it's missing. */
-export function readSecret(source: string, options: SecretOptions): string | undefined {
+/**
+ * Returns the secret for a request's tenant, or undefined for an unsigned pack; throws a config error when
+ * it's missing. With a map, a tenant that has no secret is refused.
+ */
+export function readSecret<T = string>(
+  source: string,
+  options: SecretOptions,
+  decode: (secret: string) => T = (secret) => secret as T,
+): ((tenant: string) => T) | undefined {
   const { secret, allowUnsigned } = options as { secret?: unknown; allowUnsigned?: unknown };
   if (allowUnsigned !== undefined && typeof allowUnsigned !== "boolean") {
     throw configError(source, "allowUnsigned", "must be true or false");
   }
   if (allowUnsigned === true) return undefined;
-  if (typeof secret !== "string" || secret === "") {
-    throw configError(source, "secret", "is required: pass the webhook's signing secret");
+  if (typeof secret === "string" && secret !== "") {
+    const one = decode(secret);
+    return () => one;
   }
-  return secret;
+  if (secret && typeof secret === "object" && !Array.isArray(secret)) {
+    const entries = Object.entries(secret as Record<string, unknown>);
+    if (
+      entries.length === 0 ||
+      entries.some(([tenant, value]) => tenant === "" || typeof value !== "string" || value === "")
+    ) {
+      throw configError(source, "secret", "map must give each tenant a non-empty secret");
+    }
+    const byTenant = new Map(entries.map(([tenant, value]) => [tenant, decode(value as string)]));
+    return (tenant) => {
+      const found = byTenant.get(tenant);
+      if (found === undefined) {
+        throw new Refusal(
+          "tenant_mismatch",
+          `The ${source} source has no signing secret for this tenant. Add the tenant to its secret map.`,
+        );
+      }
+      return found;
+    };
+  }
+  throw configError(source, "secret", "is required: pass the webhook's signing secret");
 }
 
 export function readSkew(source: string, value: unknown, fallback: number): number {

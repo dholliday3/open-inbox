@@ -52,15 +52,16 @@ function actorOf(body: JsonObject): Actor | undefined {
 
 /** Linear workspace webhooks (Issue, Comment and the rest), signed with HMAC-SHA256 in `Linear-Signature`. */
 export function linear(options: LinearOptions): SourcePack {
-  const secret = readSecret("linear", options);
+  const secretFor = readSecret("linear", options);
   const maxSkewMs = readSkew("linear", options.maxSkewMs, DEFAULTS.maxSkewMs);
 
   return {
     name: "linear",
-    signed: secret !== undefined,
+    signed: secretFor !== undefined,
 
     verify(request) {
-      if (secret === undefined) return;
+      if (secretFor === undefined) return;
+      const secret = secretFor(request.tenant);
       const given = request.headers.get("linear-signature") ?? "";
       const expected = createHmac("sha256", secret).update(request.rawBody).digest();
       if (!/^[0-9a-fA-F]{64}$/.test(given) || !sameBytes(Buffer.from(given, "hex"), expected)) {

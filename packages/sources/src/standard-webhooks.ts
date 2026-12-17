@@ -32,8 +32,7 @@ export function standardWebhooks(options: StandardWebhooksOptions): SourcePack {
   if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]*$/i.test(name)) {
     throw configError("standard-webhooks", "name", "must be letters, digits, - or _");
   }
-  const secret = readSecret(name, options);
-  const key = secret === undefined ? undefined : decodeSecret(name, secret);
+  const keyFor = readSecret(name, options, (secret) => decodeSecret(name, secret));
   const toleranceMs = readSkew(name, options.maxSkewMs, STANDARD_TOLERANCE_MS);
   const trust = options.trust ?? "untrusted";
   if (trust !== "internal" && trust !== "untrusted") {
@@ -49,11 +48,11 @@ export function standardWebhooks(options: StandardWebhooksOptions): SourcePack {
 
   const pack: SourcePack = {
     name,
-    signed: key !== undefined,
+    signed: keyFor !== undefined,
 
     verify(request) {
-      if (key === undefined) return;
-      verifyStandard(request, { source: name, key, prefix: "webhook", toleranceMs });
+      if (keyFor === undefined) return;
+      verifyStandard(request, { source: name, key: keyFor(request.tenant), prefix: "webhook", toleranceMs });
     },
 
     parse(request): IncomingEvent[] {

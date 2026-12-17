@@ -51,7 +51,7 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 
 ### Source packs
 
-Each pack comes from `@open-inbox/sources` or its subpath (`/linear`, `/resend-inbound`, `/posthog`, `/standard-webhooks`, `/timer`). A `secret` is required unless `allowUnsigned: true`, which production refuses.
+Each pack comes from `@open-inbox/sources` or its subpath (`/linear`, `/resend-inbound`, `/posthog`, `/standard-webhooks`, `/timer`). A `secret` is required unless `allowUnsigned: true`, which production refuses. With tenancy, `secret` can be a map of tenant to secret; a request for a tenant missing from the map is refused with `tenant_mismatch`.
 
 | Pack | Options and defaults |
 |---|---|

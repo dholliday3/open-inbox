@@ -1,4 +1,4 @@
-// An outbox dispatch in its own process, for outbox.test.ts to kill mid-send: node --conditions=source <this> <url> <schema> <leaseMs>
+// An outbox dispatch in its own process, for outbox.test.ts to kill mid-send: node --conditions=open-inbox-source <this> <url> <schema> <leaseMs>
 import { registerHooks } from "node:module";
 
 registerHooks({

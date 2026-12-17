@@ -1,0 +1,16 @@
+id: eve-stranded-session
+description: Through the eve adapter, a route whose session was stranded by an eve upgrade starts one new session and carries on there.
+sources: [linear]
+runtime: eve
+timeline:
+  - { at: 0s, webhook: { source: linear, fixture: issue-created, id: c1, issue: ENG-1 } }
+  - { at: 10s, strand: "linear:issue:ENG-1" }
+  - { at: 20s, webhook: { source: linear, fixture: issue-updated, id: u1, issue: ENG-1 } }
+  - { at: 40s, webhook: { source: linear, fixture: issue-updated, id: u2, issue: ENG-1 } }
+expect:
+  deliveries:
+    - { route: "linear:issue:ENG-1", events: [c1] }
+    - { route: "linear:issue:ENG-1", events: [u1] }
+    - { route: "linear:issue:ENG-1", events: [u2] }
+  sessions:
+    "linear:issue:ENG-1": 2

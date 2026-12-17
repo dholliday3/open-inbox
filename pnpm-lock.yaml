@@ -109,6 +109,30 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
 
+  testing/scenarios:
+    dependencies:
+      '@open-inbox/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@open-inbox/eve':
+        specifier: workspace:*
+        version: link:../../packages/eve
+      '@open-inbox/fakes':
+        specifier: workspace:*
+        version: link:../fakes
+      '@open-inbox/outbox':
+        specifier: workspace:*
+        version: link:../../packages/outbox
+      '@open-inbox/sources':
+        specifier: workspace:*
+        version: link:../../packages/sources
+      eve:
+        specifier: 1.16.0
+        version: 1.16.0(ai@7.1.10(zod@4.6.7))(just-bash@3.6.4)(vite@8.4.4(@types/node@22.20.8)(yaml@2.9.1))
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
+
 packages:
 
   '@ai-sdk/gateway@4.0.172':

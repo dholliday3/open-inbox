@@ -1,0 +1,15 @@
+id: over-budget-held
+description: Past the route's hourly turn budget, events are held, not dropped, and go out when the hour has passed.
+sources: [linear]
+spend: { turnsPerRoutePerHour: 1 }
+until: 2h
+timeline:
+  - { at: 0s, webhook: { source: linear, fixture: issue-updated, id: u1, issue: ENG-1 } }
+  - { at: 1m, webhook: { source: linear, fixture: issue-updated, id: u2, issue: ENG-1 } }
+  - { at: 2m, webhook: { source: linear, fixture: issue-updated, id: u3, issue: ENG-1 } }
+expect:
+  deliveries:
+    - { route: "linear:issue:ENG-1", events: [u1] }
+    - { route: "linear:issue:ENG-1", events: [u2, u3] }
+  ledger:
+    u2: { status: delivered, reason: held:over_budget_route }

@@ -1,0 +1,14 @@
+id: refuse-cross-tenant
+description: Each tenant has its own signing secret. A request signed with acme's secret but naming globex is refused.
+sources: [linear]
+tenants: [acme, globex]
+timeline:
+  - { webhook: { source: linear, fixture: issue-created, id: ok, issue: ENG-1, tenant: acme } }
+  - {
+      webhook:
+        { source: linear, fixture: issue-created, id: spoofed, issue: ENG-1, tenant: globex, signAs: acme },
+    }
+expect:
+  refused: { spoofed: bad_signature }
+  deliveries:
+    - { route: "linear:issue:ENG-1", tenant: acme, events: [ok] }

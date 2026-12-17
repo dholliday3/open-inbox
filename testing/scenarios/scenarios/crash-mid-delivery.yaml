@@ -1,0 +1,14 @@
+id: crash-mid-delivery
+description: The drain dies after the agent got the batch but before it was marked delivered; a new process redelivers the same batch and the agent sees one turn. A provider retry in between is counted, not delivered again.
+sources: [linear]
+timeline:
+  - { at: 0s, crash: drain }
+  - { at: 0s, webhook: { source: linear, fixture: issue-created, id: c1, issue: ENG-1 } }
+  - { at: 1s, webhook: { source: linear, fixture: issue-updated, id: u1, issue: ENG-1 } }
+  - { at: 1s, webhook: { source: linear, fixture: issue-updated, id: u1, issue: ENG-1 } }
+expect:
+  deliveries:
+    - { route: "linear:issue:ENG-1", events: [c1, u1], times: 1 }
+  ledger:
+    c1: { status: delivered }
+    u1: { duplicates: 1, status: delivered }

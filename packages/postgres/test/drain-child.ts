@@ -1,4 +1,4 @@
-// A drain in its own process, for engine.test.ts to kill mid-delivery: node --conditions=source <this> <url> <schema> <route>
+// A drain in its own process, for engine.test.ts to kill mid-delivery: node --conditions=open-inbox-source <this> <url> <schema> <route>
 import { registerHooks } from "node:module";
 
 // The sources import each other as `.js`; Node strips types but doesn't map those to the `.ts` files.
