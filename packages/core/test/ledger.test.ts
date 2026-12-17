@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { incoming, ManualClock, request, testPack } from "../../../testing/conformance/src/helpers.js";
 import { callbackRuntime, type InboxOptions, memoryStorage, openInbox } from "../src/index.js";
-import { incoming, ManualClock, request, testPack } from "./helpers.js";
 
 function make(extra: Partial<InboxOptions> = {}) {
   return openInbox({

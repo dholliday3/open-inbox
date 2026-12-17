@@ -202,13 +202,14 @@ export function memoryStorage(): Storage {
       for (const b of batches.values()) {
         const at =
           b.status === "delivering"
-            ? b.createdAt.getTime()
+            ? Math.min(b.createdAt.getTime(), now.getTime())
             : b.status === "failed"
               ? (b.nextAttemptAt?.getTime() ?? 0)
               : Number.POSITIVE_INFINITY;
         if (at <= now.getTime()) add(b.tenant, b.routeKey, at);
       }
       return [...due.values()]
+        .filter((r) => !routes.get(k(r.tenant, r.routeKey))?.paused)
         .sort((a, b) => a.at - b.at)
         .slice(0, limit)
         .map(({ tenant, routeKey }) => ({ tenant, routeKey }));

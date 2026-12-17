@@ -190,7 +190,7 @@ export interface Storage {
   ): Promise<void>;
   /**
    * Routes with work due at `now`: pending events past their hold, a `delivering` batch, or a `failed` batch
-   * whose retry is due. Most overdue first, so routes past `limit` aren't starved.
+   * whose retry is due. Paused routes are left out. Most overdue first, so routes past `limit` aren't starved.
    */
   activeRoutes(now: Date, limit: number): Promise<RouteRef[]>;
   /** Events that are `received`, or `classifying` with an expired lease, for the sweep. */

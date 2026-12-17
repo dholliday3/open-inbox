@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { incoming, ManualClock, testPack } from "../../../testing/conformance/src/helpers.js";
 import { callbackRuntime, memoryStorage, OpenInboxError, openInbox, Refusal } from "../src/index.js";
-import { incoming, ManualClock, testPack } from "./helpers.js";
 
 describe("options", () => {
   it("gives one error naming every bad field", () => {

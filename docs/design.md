@@ -94,7 +94,7 @@ source ──► handler ──► ledger ──► rules ──► triage ─�
 
 ## 4. Order and concurrency
 
-- **One drain per route key at a time,** held by a Postgres advisory lock on the key's hash. Different keys drain in parallel.
+- **One drain per route key at a time,** held by a Postgres advisory lock (`pg_try_advisory_lock`) on a 64-bit hash of the schema, tenant and route key, on one connection for the whole drain. A drain that finds it taken returns at once; a crashed process's lock goes with its connection. Two keys whose hashes collide only take turns; their data never mixes, because every query names the tenant and route key. Different keys drain in parallel. Session advisory locks need a direct or session-pooled connection: behind PgBouncer in transaction mode they don't hold, and a server `idle_session_timeout` shorter than a delivery drops the lock mid-delivery.
 - **The ledger is the source of truth.** A wake signal only says "look". The drain always reads what is pending, so a lost wake costs latency, never an event.
 - **A sweep is the safety net.** A periodic sweep drains any key with events due: pending past their window, or failed and due a retry. On eve, this is an eve schedule.
 - **Events arriving during a turn** for the same route are delivered with the runtime's queue policy by default (eve's `turnPolicy: "queue"`), so they become the next turn. A rule can mark an event urgent to steer the running turn instead.

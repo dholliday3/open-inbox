@@ -1,0 +1,179 @@
+import { OpenInboxError } from "@open-inbox/core";
+import type { Pool, PoolClient } from "pg";
+
+/** A schema name open-inbox accepts: lowercase letters, digits and underscores. */
+const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
+
+/** Schemas other software owns. `migrate` revokes PUBLIC's access to its schema, so it must never use one. */
+const RESERVED = /^(public|information_schema|pg_.*)$/;
+
+export const DEFAULT_SCHEMA = "open_inbox";
+
+/** Returns the schema name if it's safe to put in SQL, else throws a `config_error` naming `schema`. */
+export function checkSchemaName(schema: unknown): string {
+  if (typeof schema !== "string" || !SCHEMA_NAME.test(schema)) {
+    throw new OpenInboxError(
+      "config_error",
+      `schema must be lowercase letters, digits and underscores, at most 63 (got ${JSON.stringify(schema)}).`,
+      ["schema"],
+    );
+  }
+  if (RESERVED.test(schema)) {
+    throw new OpenInboxError(
+      "config_error",
+      `schema "${schema}" belongs to Postgres or other apps; give open-inbox a schema of its own.`,
+      ["schema"],
+    );
+  }
+  return schema;
+}
+
+export const quote = (schema: string) => `"${schema}"`;
+
+const EVENT_STATUSES =
+  "'received', 'classifying', 'dropped', 'kept', 'ignored', 'stale', 'pending', 'delivering', 'delivered', 'failed', 'dead'";
+
+/** Each migration runs once, in order, inside one transaction. `$s` is the quoted schema name. */
+export const migrations: ReadonlyArray<{ version: number; name: string; sql: string }> = [
+  {
+    version: 1,
+    name: "ledger",
+    sql: `
+      create table $s.events (
+        seq bigint generated always as identity,
+        id text not null,
+        tenant text not null,
+        source text not null,
+        source_event_id text not null,
+        type text not null,
+        subject text,
+        actor jsonb,
+        trust text not null check (trust in ('internal', 'untrusted')),
+        urgency text not null check (urgency in ('normal', 'high')),
+        occurred_at timestamptz not null,
+        received_at timestamptz not null,
+        payload jsonb not null,
+        route_key text,
+        subject_version text,
+        status text not null check (status in (${EVENT_STATUSES})),
+        reason text,
+        rule text,
+        batch_id text,
+        duplicates integer not null default 0,
+        attempts integer not null default 0,
+        not_before timestamptz,
+        primary key (tenant, id),
+        unique (tenant, source, source_event_id)
+      );
+      create index events_unclassified on $s.events (occurred_at, received_at, seq)
+        where status in ('received', 'classifying');
+      create index events_pending on $s.events (tenant, route_key, occurred_at, received_at, seq)
+        where status = 'pending';
+      create index events_by_time on $s.events (tenant, occurred_at, received_at, seq);
+
+      create table $s.batches (
+        seq bigint generated always as identity,
+        id text not null,
+        tenant text not null,
+        route_key text not null,
+        event_ids text[] not null,
+        sources text[] not null,
+        urgency text not null check (urgency in ('normal', 'high')),
+        status text not null check (status in ('delivering', 'delivered', 'failed', 'dead')),
+        attempts integer not null,
+        created_at timestamptz not null,
+        next_attempt_at timestamptz,
+        delivered_at timestamptz,
+        error text,
+        session_id text,
+        primary key (tenant, id)
+      );
+      create unique index batches_open on $s.batches (tenant, route_key)
+        where status in ('delivering', 'failed');
+      create index batches_by_route on $s.batches (tenant, route_key, created_at);
+      create index batches_by_time on $s.batches (tenant, created_at);
+
+      create table $s.routes (
+        tenant text not null,
+        route_key text not null,
+        destination jsonb,
+        session_id text,
+        last_delivered_at timestamptz,
+        paused boolean not null default false,
+        primary key (tenant, route_key)
+      );
+
+      create table $s.subject_versions (
+        tenant text not null,
+        source text not null,
+        subject text not null,
+        version text not null,
+        primary key (tenant, source, subject)
+      );
+    `,
+  },
+];
+
+/**
+ * Creates or upgrades open-inbox's tables in `schema` (default `open_inbox`). Safe to run again, and from
+ * several processes at once: they queue on an advisory lock. Returns the versions it applied.
+ */
+export async function migrate(pool: Pool, options: { schema?: string } = {}): Promise<number[]> {
+  const schema = checkSchemaName(options.schema ?? DEFAULT_SCHEMA);
+  const s = quote(schema);
+  const client: PoolClient = await pool.connect();
+  const applied: number[] = [];
+  try {
+    await client.query("begin");
+    await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      `open-inbox:migrate:${schema}`,
+    ]);
+    const existing = await client.query<{ tables: string; ours: string }>(
+      `select (select count(*) from pg_tables where schemaname = $1) as tables,
+              (select count(*) from pg_tables where schemaname = $1 and tablename = 'schema_migrations') as ours`,
+      [schema],
+    );
+    const row = existing.rows[0];
+    if (row && Number(row.tables) > 0 && Number(row.ours) === 0) {
+      throw new OpenInboxError(
+        "config_error",
+        `schema "${schema}" already has tables open-inbox didn't make; give open-inbox a schema of its own.`,
+        ["schema"],
+      );
+    }
+    await client.query(`create schema if not exists ${s}`);
+    await client.query(`revoke all on schema ${s} from public`);
+    await client.query(
+      `create table if not exists ${s}.schema_migrations (version integer primary key, name text not null, applied_at timestamptz not null default now())`,
+    );
+    const done = new Set(
+      (await client.query<{ version: number }>(`select version from ${s}.schema_migrations`)).rows.map(
+        (r) => r.version,
+      ),
+    );
+    const newest = Math.max(0, ...done);
+    const known = Math.max(...migrations.map((m) => m.version));
+    if (newest > known) {
+      throw new OpenInboxError(
+        "storage_error",
+        `schema "${schema}" is at version ${newest}, newer than this open-inbox knows (${known}); upgrade open-inbox.`,
+      );
+    }
+    for (const m of migrations) {
+      if (done.has(m.version)) continue;
+      await client.query(m.sql.replaceAll("$s", s));
+      await client.query(`insert into ${s}.schema_migrations (version, name) values ($1, $2)`, [
+        m.version,
+        m.name,
+      ]);
+      applied.push(m.version);
+    }
+    await client.query("commit");
+    return applied;
+  } catch (error) {
+    await client.query("rollback").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}

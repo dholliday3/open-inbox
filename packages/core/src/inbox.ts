@@ -1,3 +1,4 @@
+import { cleanStrings } from "./clean.js";
 import { backoffMs } from "./defaults.js";
 import { isRefusal, OpenInboxError, Refusal } from "./errors.js";
 import type {
@@ -286,7 +287,8 @@ export function openInbox(options: InboxOptions): Inbox {
       }
     });
     const result: IngestResult = { accepted: [], duplicates: [] };
-    for (const incoming of list) {
+    for (const raw of list) {
+      const incoming = cleanStrings(raw);
       let event: InboxEvent = {
         id: o.ids(),
         tenant,
@@ -314,7 +316,7 @@ export function openInbox(options: InboxOptions): Inbox {
         const redacted = o.redact(frozen(event));
         const kept = Object.fromEntries(PROTECTED.map((key) => [key, event[key]]));
         const trust = event.trust === "untrusted" ? "untrusted" : redacted.trust;
-        event = { ...structuredClone(redacted), ...kept, trust } as InboxEvent;
+        event = { ...cleanStrings(structuredClone(redacted)), ...kept, trust } as InboxEvent;
       }
       const { inserted, event: stored } = await storage.insertEvent(event);
       if (inserted) {
@@ -416,7 +418,7 @@ export function openInbox(options: InboxOptions): Inbox {
           (signal) => enrich(frozen(event), { now: clock.now(), signal }),
           o.enrichTimeoutMs,
         );
-        if (enriched?.payload) event.payload = structuredClone(enriched.payload);
+        if (enriched?.payload) event.payload = cleanStrings(structuredClone(enriched.payload));
         if (enriched?.trust === "untrusted") event.trust = "untrusted";
       } catch (error) {
         if (event.attempts + 1 < o.retry.attempts) return retryLater("enrich_failed", error);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { incoming, ManualClock, request, testPack } from "../../../testing/conformance/src/helpers.js";
 import {
   callbackRuntime,
   type DeliveryInput,
@@ -7,7 +8,6 @@ import {
   openInbox,
   PermanentDeliveryError,
 } from "../src/index.js";
-import { incoming, ManualClock, request, testPack } from "./helpers.js";
 
 function make(extra: Partial<InboxOptions> & { fail?: (input: DeliveryInput) => Error | undefined } = {}) {
   const clock = new ManualClock();
