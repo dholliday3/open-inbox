@@ -49,6 +49,18 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 | `redact` | none | `(event) → event` before storage |
 | `clock`, `ids`, `logger` | system clock, random ids, silent | For tests and logging |
 
+### Source packs
+
+Each pack comes from `@open-inbox/sources` or its subpath (`/linear`, `/resend-inbound`, `/posthog`, `/standard-webhooks`, `/timer`). A `secret` is required unless `allowUnsigned: true`, which production refuses.
+
+| Pack | Options and defaults |
+|---|---|
+| `linear` | `secret`; `maxSkewMs` 60,000 (Linear's documented window). Events route by the issue's id, so a renamed or moved issue stays on one route. Only a person's change is `internal`; a bot's or a change with no actor is `untrusted`. The dedupe key is the webhook id, entity, action, id and `updatedAt`, so a retry under a new `Linear-Delivery` is kept once; whether Linear refreshes `updatedAt` on a retry isn't documented and is unverified against Linear |
+| `resendInbound` | `secret` (`whsec_...`); `apiKey` **required** (read received emails, sent only in `Authorization`); `trustedDomains` `[]` (exact sender domains; trusted mail turns untrusted in `enrich` unless DMARC passes and the From header's domain matches); `fetch` global; `maxEmailBytes` 1 MiB (unmeasured: a guess at a large text email; bigger mail is stored untrusted with `emailTooLarge` and no body); `maxSkewMs` 300,000 (Svix libraries' tolerance). The text body is kept and the html dropped when both exist. A reply joins its thread's route by `References`, which an outside sender can write, so treat a thread's route as a grouping, not as proof the mail belongs there; the mail itself stays untrusted |
+| `posthog` | `secret`; `signing` `"header"` (the secret in a header you add to the destination) or `"standard-webhooks"` (`secret` is a `whsec_...`); `header` `x-posthog-secret` (our name: PostHog documents no signing of its own); `routeKey` `posthog:<event>`; `trust` `"untrusted"` (raise to `"internal"` only for a destination that sends your own alerts, since a project's events can come from anyone's browser); `maxSkewMs` 300,000 |
+| `standardWebhooks` | `name` **required**; `secret` (`whsec_...`); `toEvent` (may lower trust, never raise it); `trust` `"untrusted"`; `routeKey`; `maxSkewMs` 300,000 |
+| `timer` | `name` `timer`; `routeKey`. Refuses HTTP; build events with `pack.occurrence(schedule, at)` and `inbox.ingest`. Pass the scheduled slot time as `at`, not the time the job ran, so a retried run dedupes onto the same event |
+
 ### Outbox
 
 | Option | Default | What it does |

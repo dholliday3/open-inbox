@@ -422,7 +422,9 @@ export function openInbox(options: InboxOptions): Inbox {
         if (enriched?.trust === "untrusted") event.trust = "untrusted";
       } catch (error) {
         if (event.attempts + 1 < o.retry.attempts) return retryLater("enrich_failed", error);
-        logger.warn("enrich failed; delivering without it", {
+        // Enrich may be what checks the sender, so an event it couldn't check is delivered as untrusted.
+        event.trust = "untrusted";
+        logger.warn("enrich failed; delivering without it, as untrusted", {
           id: event.id,
           source: event.source,
           error: errorName(error),

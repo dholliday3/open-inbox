@@ -262,6 +262,6 @@ Read eve's installed docs first: `node_modules/eve/docs/channels/custom.mdx`, `.
 
 1. **Dwight's inbox channel:** one `#dwight-inbox` channel, or a thread per route in the channel the source belongs to. #dwight-lab is used until Daniel decides.
 2. **Resend inbound:** a custom domain or a Resend address for Dwight. A custom domain needs an MX record.
-3. **PostHog signing:** check whether the webhook destination signs with Standard Webhooks; otherwise use a shared-secret header.
+3. **PostHog signing:** the `posthog` pack supports both a shared-secret header and Standard Webhooks. PostHog's own docs (read 2026-12-17) don't mention signing; only Hookdeck's guide says a destination's signing secret adds `webhook-*` headers. Confirm on a real destination in M6.
 4. **Ledger retention:** how long to keep payloads (a privacy choice); event metadata is kept longer.
 5. **License and publishing:** as for the siblings.

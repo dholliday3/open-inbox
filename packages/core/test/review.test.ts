@@ -162,6 +162,22 @@ describe("what callers and hooks can't do", () => {
     expect(deliveries[0]?.events[0]).toMatchObject({ trust: "untrusted", tenant: "default" });
   });
 
+  it("delivers an event whose enrich keeps failing as untrusted", async () => {
+    const pack = {
+      ...testPack(),
+      parse: () => [incoming("a", { trust: "internal" })],
+      enrich: async () => {
+        throw new Error("provider down");
+      },
+    };
+    const { inbox, clock, deliveries } = make({ sources: [pack] });
+    await inbox.handle(request([{ id: "a" }]), { source: "test" });
+    await inbox.idle();
+    expect(deliveries).toHaveLength(0);
+    await clock.advance(60_000, inbox);
+    expect(deliveries[0]?.events[0]).toMatchObject({ trust: "untrusted" });
+  });
+
   it("refuses events a pack or caller gets wrong", async () => {
     const pack = { ...testPack(), parse: () => [incoming("", { occurredAt: new Date("nope") })] };
     const { inbox } = make({ sources: [pack] });
