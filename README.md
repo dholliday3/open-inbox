@@ -26,17 +26,19 @@ import { postgres } from "open-inbox/pg";
 import { linear, resendInbound, posthog } from "open-inbox/sources";
 import { eveRuntime } from "open-inbox/eve";
 
+const eve = eveRuntime({ destination: () => ({ channel: slack, target: { channelId: INBOX_CHANNEL } }) });
+
 export const inbox = openInbox({
   storage: postgres(pool),
   sources: [linear({ secret }), resendInbound({ secret, apiKey }), posthog({ secret })],
   rules: [{ name: "urgent-bugs", match: { type: "linear.issue.created", "payload.priority": 1 }, then: "deliver" }],
   defaultAction: "keep",                       // quiet by default
-  runtime: eveRuntime({ destination: () => ({ channel: slack, target: { channelId: INBOX_CHANNEL } }) }),
+  runtime: eve,
   production: true,
 });
 
-// agent/channels/inbox.ts     → export default inbox.eve.channel();
-// agent/schedules/sweep.ts    → export default inbox.eve.sweep();
+// agent/channels/inbox.ts     → export default eve.channel(inbox);
+// agent/schedules/sweep.ts    → export default eve.sweep(inbox, { outbox });
 ```
 
 ## Where it fits

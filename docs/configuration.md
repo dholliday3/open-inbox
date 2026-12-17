@@ -95,12 +95,29 @@ Each pack comes from `@open-inbox/sources` or its subpath (`/linear`, `/resend-i
 
 | Option | Default | What it does |
 |---|---|---|
-| `destination` | **required** | `(route) → { channel, target }` for a new conversation, e.g. a Slack thread in an inbox channel |
-| `auth` | the schedule's `appAuth` | Who the turn runs as |
-| `turnPolicy` | `"queue"`; `"steer"` for urgent events | How a batch treats a running turn |
-| `format` | built-in | `(batch) → message`: how events read to the model, with trust labels and links |
-| `sweepCron` | every minute | The sweep schedule |
-| `channelPath` | `/eve/v1/inbox` | Where the source routes are mounted |
+| `destination` | **required** | `(route, events) → { channel, target }` for a new conversation, e.g. a Slack thread in an inbox channel |
+| `auth` | the schedule's `appAuth`, else eve's app principal | Who the turn runs as |
+| `turnPolicy` | `"queue"`; `"steer"` if any event is urgent | `({ batch, events, route }) → "queue" \| "steer"`: how a batch treats a running turn |
+| `format` | built-in | `({ batch, events, route }) → message`: how events read to the model. The built-in one labels each event's trust and fences untrusted payloads in a random tag the model is told not to obey |
+| `sweepCron` | every minute | The sweep schedule (five fields) |
+| `channelPath` | `/eve/v1/inbox` | Where the source routes are mounted; must start with `/eve/v1/` |
+
+```ts
+const eve = eveRuntime({ destination: (route) => ({ channel: slack, target: { channelId: "C0..." } }) });
+export const inbox = openInbox({ ..., runtime: eve });
+// agent/channels/inbox.ts
+export default eve.channel(inbox);
+// agent/schedules/inbox-sweep.ts
+export default eve.sweep(inbox, { outbox });
+// agent/tools/outbox__send.ts
+export default outboxSendTool(outbox, { destinations: ["slack"] });
+```
+
+**Delivery.** A route with no session starts one with `to(channel, target).send`. A route with a session continues it by id. The idempotency key is `open-inbox:<tenant>:<batch id>`, so a retried batch is one turn. A session eve reports as stranded or ended is ended (if stranded) and replaced by a new one, once, and the batch isn't failed for it.
+
+**Handles.** eve lends `to` and `attachSession` only inside a request or a schedule run. The channel's routes and the sweep schedule bind them, and timer-driven drains in the same process reuse them. Until the first inbox request or sweep after a restart, a batch waits with `EveNotBoundError` and is tried again every `retry.baseMs` without using up an attempt. A route that already has a session waits for an inbox request, since eve lends `attachSession` only to requests; a route fed only by `inbox.ingest` (timers) can wait until one arrives. The sweep runs every minute, so a restart delays a new route by about a minute.
+
+**`outboxSendTool`** gives the agent one tool that enqueues through the outbox and dispatches at once. Its idempotency key is the session id and tool call id, so a retried tool call sends once. It refuses a destination not in its list. Approval, pacing and budgets still apply: a customer email comes back `waiting_approval`.
 
 ## 4. Extension points
 

@@ -69,6 +69,12 @@ export class PermanentDeliveryError extends Error {
   override readonly name = "PermanentDeliveryError";
 }
 
+/** Throw when the runtime can't take a turn yet; the batch is retried after `retry.baseMs` without using an attempt. */
+export class DeliveryNotReadyError extends Error {
+  override name = "DeliveryNotReadyError";
+  readonly notReady = true;
+}
+
 export interface TriageDecision {
   action: "deliver" | "ignore";
   urgency?: Urgency;

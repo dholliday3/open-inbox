@@ -3,6 +3,7 @@ import { incoming, ManualClock, request, testPack } from "../../../testing/confo
 import {
   callbackRuntime,
   type DeliveryInput,
+  DeliveryNotReadyError,
   type InboxOptions,
   memoryStorage,
   openInbox,
@@ -64,6 +65,21 @@ describe("batching and delivery", () => {
     const { events, batches } = await inbox.inspect();
     expect(events[0]?.status).toBe("dead");
     expect(batches[0]).toMatchObject({ status: "dead", attempts: 3 });
+  });
+
+  it("waits for a runtime that isn't ready without using up attempts", async () => {
+    let ready = false;
+    const { inbox, clock, deliveries } = make({
+      fail: () => (ready ? undefined : new DeliveryNotReadyError("no handles yet")),
+    });
+    await inbox.ingest(incoming("a", { urgency: "high" }), { source: "test" });
+    await inbox.idle();
+    for (let i = 0; i < 5; i++) await clock.advance(1_000, inbox);
+    expect((await inbox.inspect()).batches[0]).toMatchObject({ status: "failed", attempts: 0 });
+    ready = true;
+    await clock.advance(1_000, inbox);
+    expect(deliveries).toHaveLength(7);
+    expect((await inbox.inspect()).batches[0]).toMatchObject({ status: "delivered", attempts: 1 });
   });
 
   it("dead-letters at once on a permanent error", async () => {
