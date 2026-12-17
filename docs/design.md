@@ -183,7 +183,7 @@ All tables live in one schema (default `open_inbox`), in the app's Postgres or a
 | `events` | id, tenant, source, source_event_id (unique with tenant and source), type, subject, route_key, trust, urgency, status (`received`, `dropped`, `kept`, `ignored`, `pending`, `delivering`, `delivered`, `failed`, `dead`), reason, rule, occurred_at, received_at, batch_id, attempts, next_attempt_at, payload (jsonb), payload_expires_at |
 | `routes` | tenant, route_key, destination (jsonb), session_id, last_delivered_at, paused, budget used today |
 | `batches` | id, tenant, route_key, event ids, delivered_at, result |
-| `outbox` | id, tenant, destination, body, urgency, status, approval, not_before, attempts, idempotency_key, provider_message_id, sent_at |
+| `outbox` | id, tenant, destination, recipient, kind (`message`, `digest`), subject, body, meta (jsonb), urgency, status (`queued`, `waiting_approval`, `held`, `sending`, `sent`, `failed`, `refused`, `declined`, `merged`, `dead`), reason, error, approval, decided_by, not_before, attempts, idempotency_key (unique with tenant), provider_message_id, sent_at, created_at, paced, digest_id, member_ids, duplicates, claim_token, lease_until |
 
 ## 11. Scaling
 

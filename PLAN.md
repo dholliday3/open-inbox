@@ -48,12 +48,12 @@ It plugs into eve first and works with any runtime through a callback. It needs 
 ## 3. Repository layout
 
 ```
-packages/core        event schema, ledger operations, rules, routing, batching, outbox policies,
+packages/core        event schema, ledger operations, rules, routing, batching,
                      the Storage/Engine/RuntimeAdapter/SourcePack interfaces, in-memory storage
 packages/postgres    Postgres storage: migrations, advisory locks, the claim queue
 packages/sources     linear, resend-inbound, posthog, standard-webhooks, timer
 packages/eve         eve custom channel, delivery to sessions, sweep schedule, outbox tool
-packages/outbox      dispatchers: slack, resend, webhook
+packages/outbox      the outbox: policies, OutboxStorage, dispatchers for slack, resend, webhook
 packages/cli         open-inbox migrate | replay | inspect
 packages/dbos        later: the DBOS engine (M9)
 packages/bench       private: load tests and the triage eval
@@ -97,7 +97,6 @@ export const inbox = openInbox({
   batch: { settleMs: undefined, maxWaitMs: undefined },   // measured defaults (configuration.md)
   spend: { turnsPerRoutePerHour: undefined, turnsPerSourcePerHour: undefined },
   runtime: eveRuntime({ destination: (route) => ({ channel: slack, target: { channelId: config.inboxChannel } }) }),
-  outbox: { destinations: { slack: slackDispatcher(...), email: resendDispatcher(...) } },
 });
 
 // eve: agent/channels/inbox.ts
@@ -108,7 +107,8 @@ export default inbox.eve.sweep();
 await inbox.ingest(event);                  // for code-originated events (timers, a Kafka consumer)
 await inbox.replay({ eventIds });           // re-run rules and delivery for chosen events
 await inbox.inspect({ routeKey });          // what arrived, what was dropped and why, what was delivered
-await inbox.outbox.send({ destination, body, urgency, idempotencyKey });
+// open-inbox/outbox: openOutbox({ storage, destinations, approve, ... }) (configuration.md, Outbox)
+await outbox.send({ destination, recipient, body, urgency, idempotencyKey });
 ```
 
 **Types that matter:**

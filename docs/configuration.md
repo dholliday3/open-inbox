@@ -63,16 +63,32 @@ Each pack comes from `@open-inbox/sources` or its subpath (`/linear`, `/resend-i
 
 ### Outbox
 
+`openOutbox(options)` from `@open-inbox/outbox`. `outbox.send(...)` only enqueues, once per `(tenant, idempotencyKey)`; `outbox.dispatch()` and `outbox.sweep()` run the policies and send. Run `sweep` on a schedule (the eve adapter's sweep does).
+
 | Option | Default | What it does |
 |---|---|---|
-| `outbox.destinations` | none | Named dispatchers, e.g. `slack: slackDispatcher({ token })` and `email: resendDispatcher({ apiKey, from })` |
-| `outbox.requiresApproval` | `["email"]` | Destination kinds that wait for a person's yes |
-| `outbox.approve` | none; **required** if `requiresApproval` is non-empty | `(message) → Promise<"yes" \| "no">`. For eve, ask through the runtime's human-in-the-loop |
-| `outbox.quietHours` | none | Per destination or recipient: a time zone and hours |
-| `outbox.pacing` | 1 per 15 minutes per recipient (Connie's `pacingMs`), until measured | How often one recipient may be messaged |
-| `outbox.digestAfterMs` | 1 hour (Connie's), until measured | Held messages merge into one digest after this |
-| `outbox.startQuiet` | a low daily budget per new destination, measured | The article's "start quiet and earn attention" |
-| `outbox.beforeSend` | none | `(message) → message or Refusal`: the app's own checks |
+| `storage` | **required** | `memoryOutboxStorage()` or your own `OutboxStorage` (its doc comments are the contract) |
+| `destinations` | **required** | Named dispatchers, e.g. `slack: slackDispatcher({ token })`, `email: resendDispatcher({ apiKey, from })`, `hooks: webhookDispatcher({ url, secret })` |
+| `requiresApproval` | `["email"]` | Destination names or dispatcher kinds that wait for a person's yes |
+| `approve` | none; **required** if any configured destination requires approval | `(message) → Promise<"yes" \| "no" \| "pending">`. See "Approval" below |
+| `quietHours` | none | `[{ destination?, recipient?, timeZone, start, end }]`: an IANA zone and local hours; `end < start` ends the next day. The most specific rule wins |
+| `pacing` | 1 per 15 minutes per recipient (Connie's `pacingMs`), unmeasured | `{ messages, perMs }`, or `false` to turn pacing and digests off |
+| `digestAfterMs` | 1 hour (Connie's), unmeasured | Over-pace messages wait this long from the first one held, then go as one digest |
+| `startQuiet` | 5 a day for the first 14 days of a destination and recipient, unmeasured | `{ perDay, days }` or `false`: the article's "start quiet and earn attention" |
+| `beforeSend` | none | `(message) → message or Refusal`: the app's own checks. It may change `body` and `subject` |
+| `formatDigest` | bodies joined by a blank line | `(messages) → { body, subject, meta }` |
+| `retry` | 5 attempts with backoff (Connie's outbox engine) | `{ attempts, baseMs, maxMs }`; then the dead letter |
+| `leaseMs` | 60 s, unmeasured | How long a claim lasts before another process may take the message over |
+| `tenancy` | `false` | When `true`, every call names its tenant |
+| `clock`, `ids`, `logger` | system clock, random ids, silent | For tests and logging. Logs carry ids, destinations, statuses and reasons; never bodies, recipients or keys |
+
+**Policies run in this order:** `beforeSend` → approval → quiet hours → pacing and digest → start-quiet budget → dispatch. Every decision is written on the row: `sent`, `held` (with `reason` and `notBefore`), `refused`, `waiting_approval`, `declined`, `merged`, `failed`, `dead`. `beforeSend` and approval run once per message; quiet hours are checked every time a message comes due. `urgency: "high"` skips pacing and digests, not the other policies.
+
+**Digests.** A message to a recipient who had `pacing.messages` messages in the last `pacing.perMs`, or who already has a digest waiting, is held with `reason: "pacing"` until the first held message plus `digestAfterMs`. All of them come due together and go as one `kind: "digest"` row; the members become `merged` and point to it. A digest to an approval destination carries messages that were each approved, so it isn't asked about again.
+
+**Approval.** `approve` answers `"yes"` (send), `"no"` (declined for good) or `"pending"`. Pending parks the message in `waiting_approval` with its final body, and nothing sends it until the app calls `outbox.decide({ tenant, id, answer: "yes" | "no", by })`, for example when a person answers in #dwight-lab or eve's human-in-the-loop resumes. A yes queues the message and dispatches it at once; a second answer returns `null`. There is no timeout: an unanswered message waits.
+
+**Idempotency.** Dispatchers get `providerKey(message)`, `tenant:idempotencyKey`, the same on every retry. Resend gets it as the `Idempotency-Key` header, which Resend keeps for 24 hours; a webhook gets a `webhook-id` made from it. Slack takes no key, so a lost Slack response can mean a repeat post.
 
 ### eve adapter
 
