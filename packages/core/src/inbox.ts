@@ -562,15 +562,19 @@ export function openInbox(options: InboxOptions): Inbox {
         )) ?? {};
     } catch (error) {
       const now = clock.now();
-      const permanent = error instanceof Error && error.name === "PermanentDeliveryError";
-      const dead = permanent || attempts >= o.retry.attempts;
+      const name = error instanceof Error ? error.name : "";
+      const notReady = (error as { notReady?: unknown } | null)?.notReady === true;
+      const counted = notReady ? batch.attempts : attempts;
+      const dead = !notReady && (name === "PermanentDeliveryError" || attempts >= o.retry.attempts);
       const text = errorText(error);
       const nextAttemptAt = dead
         ? null
-        : new Date(now.getTime() + backoffMs(attempts, o.retry.baseMs, o.retry.maxMs));
+        : new Date(
+            now.getTime() + (notReady ? o.retry.baseMs : backoffMs(attempts, o.retry.baseMs, o.retry.maxMs)),
+          );
       await storage.settleBatch(batch.tenant, batch.id, {
         status: dead ? "dead" : "failed",
-        attempts,
+        attempts: counted,
         nextAttemptAt,
         deliveredAt: null,
         error: text,
@@ -578,6 +582,7 @@ export function openInbox(options: InboxOptions): Inbox {
       });
       const settled = {
         ...started,
+        attempts: counted,
         status: dead ? ("dead" as const) : ("failed" as const),
         nextAttemptAt,
         error: text,
@@ -585,7 +590,7 @@ export function openInbox(options: InboxOptions): Inbox {
       logger.warn(dead ? "batch dead" : "batch failed", {
         batch: batch.id,
         routeKey: batch.routeKey,
-        attempt: attempts,
+        attempt: counted,
         error: errorName(error),
       });
       if (dead) emit("dead", { batch: settled, events, error: text });

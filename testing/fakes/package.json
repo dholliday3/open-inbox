@@ -6,7 +6,7 @@
   "license": "UNLICENSED",
   "exports": {
     ".": {
-      "source": "./src/index.ts",
+      "open-inbox-source": "./src/index.ts",
       "default": "./src/index.ts"
     }
   },

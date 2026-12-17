@@ -96,13 +96,16 @@ export const inbox = openInbox({
   triage: undefined,                        // or (event) => decide(...) for a cheap model check
   batch: { settleMs: undefined, maxWaitMs: undefined },   // measured defaults (configuration.md)
   spend: { turnsPerRoutePerHour: undefined, turnsPerSourcePerHour: undefined },
-  runtime: eveRuntime({ destination: (route) => ({ channel: slack, target: { channelId: config.inboxChannel } }) }),
+  runtime: eve,
 });
+// const eve = eveRuntime({ destination: (route) => ({ channel: slack, target: { channelId: config.inboxChannel } }) });
 
 // eve: agent/channels/inbox.ts
-export default inbox.eve.channel();
+export default eve.channel(inbox);
 // eve: agent/schedules/inbox-sweep.ts
-export default inbox.eve.sweep();
+export default eve.sweep(inbox, { outbox });
+// eve: agent/tools/outbox__send.ts
+export default outboxSendTool(outbox, { destinations: ["slack"] });
 
 await inbox.ingest(event);                  // for code-originated events (timers, a Kafka consumer)
 await inbox.replay({ eventIds });           // re-run rules and delivery for chosen events
@@ -114,7 +117,7 @@ await outbox.send({ destination, recipient, body, urgency, idempotencyKey });
 **Types that matter:**
 - `InboxEvent`: design section 2.
 - `SourcePack`: `{ name, verify(req, rawBody), parse(rawBody, headers) → InboxEvent[], routeKey?(event), enrich?(event, ctx) }`.
-- `RuntimeAdapter`: `{ deliver(batch, route) → { sessionId?, accepted }, handleStranded?(route) }`.
+- `RuntimeAdapter`: `{ deliver({ batch, events, route, signal }) → { sessionId?, destination? } }`. Throwing retries the same batch; `PermanentDeliveryError` dead-letters it; `DeliveryNotReadyError` waits without using an attempt.
 - `Refusal`: a typed error with `code`, which is one of `bad_signature`, `stale_timestamp`, `unknown_source`, `unsigned_in_production`, `tenant_mismatch` or `over_budget`, and a plain `message` that says what to do.
 
 ## 5. Milestones
@@ -142,7 +145,7 @@ Each milestone lands as one pull request with its tests. "Done when" items are n
 - The scenario format (evaluation section 3), a runner with a scripted clock, and a fake runtime that records deliveries.
 - The refusal table: one row per refusal code and per abuse path (forged, replayed, unsigned in production, cross-tenant, over budget).
 
-*Done when:* the runner fails a scenario whose `expect` isn't met and names the event and expectation that broke. From here on, scenarios run in CI.
+*Done when:* the runner fails a scenario whose `expect` isn't met and names the event and expectation that broke. From here on, scenarios run in CI, and through `eve eval` (the M5 suite).
 
 ### M2. Postgres storage and engine (about 3 days)
 - Migrations for the `open_inbox` schema.
@@ -177,21 +180,21 @@ Each milestone lands as one pull request with its tests. "Done when" items are n
 - Exceeding a budget holds events and delivers them as one batch when the window opens.
 
 ### M5. eve adapter (about 4 days)
-- `inbox.eve.channel()`: routes `/eve/v1/inbox/<source>` and the raw body for verification.
+- `eve.channel(inbox)`: routes `/eve/v1/inbox/<source>` and the raw body for verification.
 - Delivery:
   - send to the route's session by id;
   - start one with `to(channel, target).send` using `appAuth` when none exists;
-  - idempotency key = batch id;
+  - idempotency key = `open-inbox:<tenant>:<batch id>`;
   - `turnPolicy: "queue"`, or steer when urgent.
-- Stranded sessions after an eve version change: a 409 `session_stranded` replaces the session and doesn't retry (Connie R9).
-- `inbox.eve.sweep()` as an eve schedule.
-- The `outbox__send` tool.
+- Stranded sessions after an eve version change: a 409 `session_stranded` replaces the session and doesn't retry (Connie R9). An ended session is replaced the same way.
+- `eve.sweep(inbox, { outbox })` as an eve schedule.
+- The `outbox__send` tool (`outboxSendTool`).
 - `examples/eve-agent`, and the end-to-end suite through `eve eval` with a scripted model.
 
 Read eve's installed docs first: `node_modules/eve/docs/channels/custom.mdx`, `.../concepts`, `.../schedules.mdx` and `.../patterns/durable-cross-channel-notifications.md`.
 
 *Done when:*
-- The scenario library passes through `eve eval`.
+- The scenario library passes through `eve eval`. (Moved to M1e: the scenario runner isn't built yet. M5's `eve eval` suite runs a Linear issue and comment through a real eve dev server.)
 - A second event on a route continues the same session.
 - A stranded session is replaced once.
 

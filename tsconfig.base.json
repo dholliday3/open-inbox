@@ -14,7 +14,7 @@
     "composite": true,
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
-    "customConditions": ["source"],
+    "customConditions": ["open-inbox-source"],
     "types": ["node"]
   }
 }
