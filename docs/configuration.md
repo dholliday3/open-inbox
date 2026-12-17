@@ -49,6 +49,18 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 | `redact` | none | `(event) → event` before storage |
 | `clock`, `ids`, `logger` | system clock, random ids, silent | For tests and logging |
 
+### Source packs
+
+Each pack comes from `@open-inbox/sources` or its subpath (`/linear`, `/resend-inbound`, `/posthog`, `/standard-webhooks`, `/timer`). A `secret` is required unless `allowUnsigned: true`, which production refuses.
+
+| Pack | Options and defaults |
+|---|---|
+| `linear` | `secret`; `maxSkewMs` 60,000 (Linear's documented window) |
+| `resendInbound` | `secret` (`whsec_...`); `apiKey` **required** (read received emails, sent only in `Authorization`); `trustedDomains` `[]` (exact sender domains; trusted mail turns untrusted in `enrich` unless DMARC passes and the From header's domain matches); `fetch` global; `maxSkewMs` 300,000 (Svix libraries' tolerance) |
+| `posthog` | `secret`; `signing` `"header"` (the secret in a header you add to the destination) or `"standard-webhooks"` (`secret` is a `whsec_...`); `header` `x-posthog-secret` (our name: PostHog documents no signing of its own); `routeKey` `posthog:<event>`; `maxSkewMs` 300,000 |
+| `standardWebhooks` | `name` **required**; `secret` (`whsec_...`); `toEvent` (may lower trust, never raise it); `trust` `"untrusted"`; `routeKey`; `maxSkewMs` 300,000 |
+| `timer` | `name` `timer`; `routeKey`. Refuses HTTP; build events with `pack.occurrence(schedule, at)` and `inbox.ingest` |
+
 ### Outbox
 
 | Option | Default | What it does |
