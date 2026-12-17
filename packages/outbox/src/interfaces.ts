@@ -4,6 +4,8 @@ export interface DispatchInput {
   message: OutboxMessage;
   /** Stable across retries of the same message: pass it to the provider's idempotency header. */
   idempotencyKey: string;
+  /** Aborted at `sendTimeoutMs`; pass it to `fetch`. A send still running then counts as failed. */
+  signal: AbortSignal;
 }
 
 export interface DispatchResult {
@@ -47,6 +49,7 @@ export type OutboxPatch = Partial<
 export interface OutboxExpectation {
   claimToken?: string | null;
   status?: OutboxStatus;
+  attempts?: number;
 }
 
 export interface OutboxQuery {

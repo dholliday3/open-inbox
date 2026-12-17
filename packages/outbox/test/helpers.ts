@@ -1,17 +1,25 @@
 import type { Clock } from "@open-inbox/core";
 import type { Dispatcher, DispatchInput } from "../src/index.js";
 
-/** A clock that only moves when the test says so. The outbox sets no timers. */
+/** A clock that only moves when the test says so; timers fire as it passes them. */
 export class ManualClock implements Clock {
+  private timers: Array<{ at: number; fn: () => void }> = [];
   constructor(private time = Date.parse("2026-12-17T18:00:00Z")) {}
   now(): Date {
     return new Date(this.time);
   }
-  setTimer(): () => void {
-    return () => {};
+  setTimer(fn: () => void, ms: number): () => void {
+    const timer = { at: this.time + ms, fn };
+    this.timers.push(timer);
+    return () => {
+      this.timers = this.timers.filter((t) => t !== timer);
+    };
   }
   advance(ms: number): void {
     this.time += ms;
+    const due = this.timers.filter((t) => t.at <= this.time);
+    this.timers = this.timers.filter((t) => t.at > this.time);
+    for (const t of due) t.fn();
   }
 }
 
@@ -23,7 +31,7 @@ export function recorder(kind = "slack"): { dispatcher: Dispatcher; calls: Dispa
     dispatcher: {
       kind,
       async send(input) {
-        calls.push(structuredClone(input));
+        calls.push({ ...input, message: structuredClone(input.message) });
         return { providerMessageId: `p-${calls.length}` };
       },
     },

@@ -65,6 +65,8 @@ export interface OutboxOptions {
   retry?: OutboxRetryOptions;
   /** How long a dispatcher's claim on a message lasts before another may take it over. */
   leaseMs?: number;
+  /** How long one dispatcher call may run. Must be under `leaseMs`, so no one else claims a row mid-send. */
+  sendTimeoutMs?: number;
   /** When true, every call must name its tenant. */
   tenancy?: boolean;
   clock?: Clock;
@@ -85,6 +87,7 @@ export interface ResolvedOutboxOptions {
   formatDigest: (messages: OutboxMessage[]) => DigestContent;
   retry: Required<OutboxRetryOptions>;
   leaseMs: number;
+  sendTimeoutMs: number;
   tenancy: boolean;
   clock: Clock;
   ids: () => string;
@@ -104,6 +107,7 @@ const KNOWN = new Set([
   "formatDigest",
   "retry",
   "leaseMs",
+  "sendTimeoutMs",
   "tenancy",
   "clock",
   "ids",
@@ -215,6 +219,11 @@ export function resolveOutboxOptions(input: OutboxOptions): ResolvedOutboxOption
   sub("retry", { attempts: positiveInt, baseMs: nonNegative, maxMs: nonNegative }, false);
   check(o.digestAfterMs === undefined || nonNegative(o.digestAfterMs), "digestAfterMs");
   check(o.leaseMs === undefined || positiveInt(o.leaseMs), "leaseMs");
+  const leaseMs = o.leaseMs === undefined ? OUTBOX_DEFAULTS.leaseMs : (o.leaseMs as number);
+  check(
+    o.sendTimeoutMs === undefined || (positiveInt(o.sendTimeoutMs) && (o.sendTimeoutMs as number) < leaseMs),
+    "sendTimeoutMs",
+  );
   check(o.tenancy === undefined || typeof o.tenancy === "boolean", "tenancy");
   for (const name of ["beforeSend", "formatDigest", "ids"])
     check(o[name] === undefined || isFn(o[name]), name);
@@ -255,6 +264,9 @@ export function resolveOutboxOptions(input: OutboxOptions): ResolvedOutboxOption
       maxMs: retry.maxMs ?? DEFAULTS.retryMaxMs,
     },
     leaseMs: input.leaseMs ?? OUTBOX_DEFAULTS.leaseMs,
+    sendTimeoutMs:
+      input.sendTimeoutMs ??
+      Math.min(OUTBOX_DEFAULTS.sendTimeoutMs, Math.ceil((input.leaseMs ?? OUTBOX_DEFAULTS.leaseMs) / 2)),
     tenancy: input.tenancy ?? false,
     clock: input.clock ?? systemClock,
     ids: input.ids ?? (() => crypto.randomUUID()),

@@ -197,10 +197,8 @@ describe("outbox", () => {
     const [message] = (await second.inspect()).messages;
     expect(message).toMatchObject({ status: "sent", attempts: 2, providerMessageId: "re_1" });
     expect(resend.emails).toHaveLength(1);
-    expect(resend.requests.map((r) => r.headers.get("idempotency-key"))).toEqual([
-      "default:fix-1",
-      "default:fix-1",
-    ]);
+    const key = providerKey({ tenant: "default", idempotencyKey: "fix-1" });
+    expect(resend.requests.map((r) => r.headers.get("idempotency-key"))).toEqual([key, key]);
   });
 
   it("enqueues a repeated send with the same idempotency key once", async () => {
@@ -214,7 +212,7 @@ describe("outbox", () => {
     const b = await outbox.send({
       destination: "slack",
       recipient: "C1",
-      body: "hi again",
+      body: "hi",
       idempotencyKey: "same",
     });
     expect(b.id).toBe(a.id);
@@ -344,7 +342,14 @@ describe("outbox", () => {
     expect((await outbox.inspect({ tenant: "b", ids: [a.id] })).messages).toEqual([]);
     await expect(outbox.inspect()).rejects.toThrow(OpenInboxError);
     await outbox.sweep();
-    expect(slack.calls.map((c) => c.idempotencyKey).sort()).toEqual(["a:k", "b:k"]);
+    const keys = slack.calls.map((c) => c.idempotencyKey);
+    expect(new Set(keys).size).toBe(2);
+    expect(keys.sort()).toEqual(
+      [
+        providerKey({ tenant: "a", idempotencyKey: "k" }),
+        providerKey({ tenant: "b", idempotencyKey: "k" }),
+      ].sort(),
+    );
   });
 });
 

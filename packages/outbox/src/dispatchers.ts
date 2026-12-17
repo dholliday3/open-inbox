@@ -4,9 +4,12 @@ import { type Dispatcher, PermanentDispatchError } from "./interfaces.js";
 
 type Fetch = typeof globalThis.fetch;
 
-function required(fields: Record<string, unknown>, what: string): void {
+/** Header values must be printable ASCII; checking up front keeps a bad key out of fetch's error text. */
+const HEADER_SAFE = /^[\x21-\x7e]+$/;
+
+function required(fields: Record<string, unknown>, what: string, headers: string[] = []): void {
   const bad = Object.entries(fields)
-    .filter(([, v]) => typeof v !== "string" || v === "")
+    .filter(([k, v]) => typeof v !== "string" || v === "" || (headers.includes(k) && !HEADER_SAFE.test(v)))
     .map(([k]) => k);
   if (bad.length > 0) {
     throw new OpenInboxError("config_error", `${what} options are invalid: ${bad.join(", ")}.`, bad);
@@ -42,6 +45,10 @@ const SLACK_PERMANENT = new Set([
   "msg_too_long",
   "no_text",
   "restricted_action",
+  "invalid_arguments",
+  "invalid_blocks",
+  "invalid_charset",
+  "channel_is_archived",
 ]);
 
 /**
@@ -49,15 +56,16 @@ const SLACK_PERMANENT = new Set([
  * Slack takes no idempotency key, so a lost response can mean a repeat post.
  */
 export function slackDispatcher(options: { token: string; fetch?: Fetch }): Dispatcher {
-  required({ token: options?.token }, "slackDispatcher");
+  required({ token: options?.token }, "slackDispatcher", ["token"]);
   const { token } = options;
   const fetch = options.fetch ?? globalThis.fetch;
   return {
     kind: "slack",
-    async send({ message }) {
+    async send({ message, signal }) {
       const threadTs = message.meta?.threadTs;
       const response = await fetch("https://slack.com/api/chat.postMessage", {
         method: "POST",
+        signal,
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=utf-8" },
         body: JSON.stringify({
           channel: message.recipient,
@@ -84,18 +92,19 @@ export function slackDispatcher(options: { token: string; fetch?: Fetch }): Disp
  * adds an HTML part.
  */
 export function resendDispatcher(options: { apiKey: string; from: string; fetch?: Fetch }): Dispatcher {
-  required({ apiKey: options?.apiKey, from: options?.from }, "resendDispatcher");
+  required({ apiKey: options?.apiKey, from: options?.from }, "resendDispatcher", ["apiKey"]);
   const { apiKey, from } = options;
   const fetch = options.fetch ?? globalThis.fetch;
   return {
     kind: "email",
-    async send({ message, idempotencyKey }) {
+    async send({ message, idempotencyKey, signal }) {
       if (message.subject === null || message.subject === "") {
         throw new PermanentDispatchError("Resend needs a subject; send the message with one.");
       }
       const html = message.meta?.html;
       const response = await fetch("https://api.resend.com/emails", {
         method: "POST",
+        signal,
         headers: {
           authorization: `Bearer ${apiKey}`,
           "content-type": "application/json",
@@ -156,7 +165,7 @@ export function webhookDispatcher(options: {
   const now = options.now ?? (() => new Date());
   return {
     kind: "webhook",
-    async send({ message, idempotencyKey }) {
+    async send({ message, idempotencyKey, signal }) {
       const id = `msg_${createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 32)}`;
       const at = now();
       const timestamp = String(Math.floor(at.getTime() / 1000));
@@ -179,6 +188,7 @@ export function webhookDispatcher(options: {
       const signature = createHmac("sha256", key).update(`${id}.${timestamp}.${payload}`).digest("base64");
       const response = await fetch(options.url, {
         method: "POST",
+        signal,
         headers: {
           "content-type": "application/json",
           "webhook-id": id,

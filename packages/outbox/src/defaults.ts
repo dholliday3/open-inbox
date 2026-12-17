@@ -10,6 +10,8 @@ export const OUTBOX_DEFAULTS = {
   requiresApproval: ["email"] as readonly string[],
   /** unmeasured: longer than a provider call with its timeout. */
   leaseMs: 60_000,
+  /** unmeasured: half the lease, so a send is abandoned before another worker can claim the row. */
+  sendTimeoutMs: 30_000,
   /** unmeasured */
   dispatchLimit: 100,
 } as const;

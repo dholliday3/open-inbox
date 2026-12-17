@@ -57,10 +57,12 @@ export interface OutboxMessage {
   decidedBy: string | null;
   /** Not before this time: a hold's end or the next retry. */
   notBefore: Date | null;
-  /** Dispatch attempts. Above 0 means every policy has passed and only dispatch is left. */
+  /** Dispatch attempts, and checks that threw. Retries pass quiet hours and the budget again. */
   attempts: number;
   /** Unique per tenant. */
   idempotencyKey: string;
+  /** A hash of what `send` was given, so a reused key with other content is refused. */
+  inputHash: string;
   providerMessageId: string | null;
   sentAt: Date | null;
   createdAt: Date;

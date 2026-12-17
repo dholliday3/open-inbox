@@ -73,12 +73,16 @@ export interface Outbox {
 }
 
 const DAY_MS = 86_400_000;
-const MAX_PROVIDER_KEY = 256;
+const MAX_KEY = 256;
 
-/** The key a dispatcher passes to the provider: the tenant and the message's idempotency key. */
+/** The key a dispatcher passes to the provider: a hash of the tenant and the message's idempotency key. */
 export function providerKey(message: Pick<OutboxMessage, "tenant" | "idempotencyKey">): string {
-  return `${message.tenant}:${message.idempotencyKey}`;
+  return createHash("sha256")
+    .update(JSON.stringify([message.tenant, message.idempotencyKey]))
+    .digest("hex");
 }
+
+const hashOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 function errorText(error: unknown): string {
   if (error instanceof Error) return `${error.name}: ${error.message}`.slice(0, 500);
@@ -136,15 +140,12 @@ export function openOutbox(options: OutboxOptions): Outbox {
     if (i.subject !== undefined && typeof i.subject !== "string") bad.push("subject");
     if (i.meta !== undefined && !isObject(i.meta)) bad.push("meta");
     if (i.urgency !== undefined && i.urgency !== "normal" && i.urgency !== "high") bad.push("urgency");
-    if (
-      !nonEmpty(i.idempotencyKey) ||
-      providerKey({ tenant, idempotencyKey: i.idempotencyKey as string }).length > MAX_PROVIDER_KEY
-    )
+    if (!nonEmpty(i.idempotencyKey) || (i.idempotencyKey as string).length > MAX_KEY)
       bad.push("idempotencyKey");
     if (bad.length > 0) {
       throw new Refusal(
         "bad_request",
-        `The outbox message is missing or has bad fields: ${bad.join(", ")}. The destination must be configured and the tenant plus idempotency key under ${MAX_PROVIDER_KEY} characters.`,
+        `The outbox message is missing or has bad fields: ${bad.join(", ")}. The destination must be configured and the idempotency key at most ${MAX_KEY} characters.`,
       );
     }
     const now = clock.now();
@@ -166,6 +167,14 @@ export function openOutbox(options: OutboxOptions): Outbox {
       notBefore: null,
       attempts: 0,
       idempotencyKey: i.idempotencyKey as string,
+      inputHash: hashOf([
+        i.destination,
+        i.recipient,
+        i.subject ?? null,
+        i.body,
+        i.meta ?? null,
+        i.urgency ?? "normal",
+      ]),
       providerMessageId: null,
       sentAt: null,
       createdAt: now,
@@ -177,6 +186,12 @@ export function openOutbox(options: OutboxOptions): Outbox {
       leaseUntil: null,
     };
     const { inserted, message } = await storage.insert(row);
+    if (!inserted && message.inputHash !== row.inputHash) {
+      throw new Refusal(
+        "bad_request",
+        "This idempotency key was already used for a different message. Use a new key for new content.",
+      );
+    }
     logger.info(inserted ? "outbox message queued" : "outbox duplicate", {
       id: message.id,
       destination: message.destination,
@@ -291,16 +306,20 @@ export function openOutbox(options: OutboxOptions): Outbox {
         waiting.length > 0 ? new Date(Math.min(...waiting.map((m) => m.notBefore?.getTime() ?? 0))) : null;
 
       const ready: OutboxMessage[] = [];
+      const retries: OutboxMessage[] = [];
       for (const m of group) {
-        if (m.attempts > 0) await this.deliver(m);
+        // A send cut off by a crash: the provider's idempotency key covers the repeat.
+        if (m.status === "sending") await this.deliver(m);
         else {
           const passed = await this.screen(m);
-          if (passed) ready.push(passed);
+          if (passed) (m.attempts > 0 ? retries : ready).push(passed);
         }
       }
 
-      const bypass = (m: OutboxMessage) => m.kind === "digest" || m.urgency === "high" || o.pacing === false;
-      const out = ready.filter(bypass);
+      // A person approved each of these as written, so none is paced into a digest they never saw.
+      const bypass = (m: OutboxMessage) =>
+        m.kind === "digest" || m.urgency === "high" || m.approval === "yes" || o.pacing === false;
+      const out = [...retries, ...ready.filter(bypass)];
       const paceable = ready.filter((m) => !bypass(m));
       const pacing = o.pacing;
       if (pacing !== false && paceable.length > 0) {
@@ -352,50 +371,48 @@ export function openOutbox(options: OutboxOptions): Outbox {
           const needs =
             o.requiresApproval.has(m.destination) ||
             (dispatcher !== undefined && o.requiresApproval.has(dispatcher.kind));
-          let answer: "yes" | "no" | "pending" | "not_required" = "not_required";
           if (needs) {
-            answer = o.approve ? await o.approve(structuredClone(m)) : "no";
-            if (answer !== "yes" && answer !== "no" && answer !== "pending")
-              throw new Error("bad approval answer");
+            const approved = await this.askApproval(m);
+            if (!approved) return null;
+            m = approved;
+          } else {
+            const ok = await storage.update(
+              m.tenant,
+              m.id,
+              { claimToken: this.token },
+              { body: m.body, subject: m.subject, approval: "not_required" },
+            );
+            if (!ok) return null;
+            m = { ...m, approval: "not_required" };
           }
-          if (answer === "no") {
-            const done = await this.finish(m, { status: "declined", approval: "no", reason: "declined" });
-            if (done) {
-              this.summary.declined += 1;
-              emit("declined", { message: done });
-            }
-            return null;
-          }
-          if (answer === "pending") {
-            const done = await this.finish(m, {
-              status: "waiting_approval",
-              approval: "pending",
-              reason: "waiting_approval",
-              body: m.body,
-              subject: m.subject,
+        } catch (error) {
+          logger.warn("outbox check failed", { id: m.id, error: errorName(error) });
+          const attempts = input.attempts + 1;
+          if (attempts >= o.retry.attempts) {
+            const done = await this.finish(input, {
+              status: "dead",
+              reason: "check_failed",
+              error: errorText(error),
+              attempts,
+              approval: "unchecked",
               notBefore: null,
             });
             if (done) {
-              this.summary.waitingApproval += 1;
-              emit("waiting_approval", { message: done });
+              this.summary.dead += 1;
+              emit("dead", { message: done, error: done.error ?? "" });
             }
             return null;
           }
-          const approval = answer;
-          const ok = await storage.update(
-            m.tenant,
-            m.id,
-            { claimToken: this.token },
-            { body: m.body, subject: m.subject, approval },
-          );
-          if (!ok) return null;
-          m = { ...m, approval };
-        } catch (error) {
-          logger.warn("outbox check failed", { id: m.id, error: errorName(error) });
-          await this.hold(input, "check_failed", new Date(clock.now().getTime() + o.retry.maxMs));
+          const wait = Math.max(1, backoffMs(attempts, o.retry.baseMs, o.retry.maxMs));
+          // `approve` may have marked the row pending before it threw; the retry asks again.
+          await this.hold(input, "check_failed", new Date(clock.now().getTime() + wait), {
+            attempts,
+            approval: "unchecked",
+          });
           return null;
         }
       }
+      if (m.approval !== "yes" && m.approval !== "not_required") return null;
       const rule = quietRuleFor(o.quietHours, m.destination, m.recipient);
       const until = rule ? quietUntil(clock.now(), rule) : null;
       if (until) {
@@ -403,6 +420,54 @@ export function openOutbox(options: OutboxOptions): Outbox {
         return null;
       }
       return m;
+    }
+
+    /**
+     * Marks the row waiting before calling `approve`, so a `decide` that lands while `approve` runs is
+     * never lost. Returns the message if it may go on.
+     */
+    private async askApproval(m: OutboxMessage): Promise<OutboxMessage | null> {
+      const asking = { claimToken: this.token, status: "waiting_approval" as const };
+      const marked = await storage.update(
+        m.tenant,
+        m.id,
+        { claimToken: this.token },
+        {
+          status: "waiting_approval",
+          approval: "pending",
+          reason: "waiting_approval",
+          body: m.body,
+          subject: m.subject,
+          notBefore: null,
+        },
+      );
+      if (!marked) return null;
+      const answer = o.approve ? await o.approve(structuredClone(m)) : "no";
+      if (answer !== "yes" && answer !== "no" && answer !== "pending") throw new Error("bad approval answer");
+      const released = { claimToken: null, leaseUntil: null };
+      const patch =
+        answer === "yes"
+          ? { status: "queued" as const, approval: "yes" as const, reason: null }
+          : answer === "no"
+            ? { status: "declined" as const, approval: "no" as const, reason: "declined", ...released }
+            : released;
+      if (!(await storage.update(m.tenant, m.id, asking, patch))) {
+        // `decide` answered while `approve` ran: go by its answer.
+        const [row] = await storage.list({ tenant: m.tenant, ids: [m.id] });
+        if (row?.claimToken !== this.token || row.status !== "queued" || row.approval !== "yes") return null;
+        return row;
+      }
+      const done: OutboxMessage = { ...m, status: "waiting_approval", approval: "pending", ...patch };
+      if (answer === "yes") return done;
+      if (answer === "no") {
+        this.summary.declined += 1;
+        emit("declined", { message: done });
+      } else {
+        this.summary.waitingApproval += 1;
+        emit("waiting_approval", { message: done });
+      }
+      logger.info(`outbox message ${done.status}`, { id: done.id, destination: done.destination });
+      return null;
     }
 
     private async merge(members: OutboxMessage[]): Promise<OutboxMessage | null> {
@@ -428,6 +493,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
         notBefore: null,
         attempts: 0,
         idempotencyKey: `digest:${key}`,
+        inputHash: key,
         providerMessageId: null,
         sentAt: null,
         createdAt: clock.now(),
@@ -501,18 +567,24 @@ export function openOutbox(options: OutboxOptions): Outbox {
       const dispatcher = o.destinations.get(m.destination);
       try {
         if (!dispatcher) throw new OpenInboxError("config_error", `No destination named "${m.destination}".`);
-        const result = await dispatcher.send({
-          message: structuredClone(sending),
-          idempotencyKey: providerKey(m),
-        });
-        const done = await this.finish(sending, {
-          status: "sent",
+        const result = await withSendTimeout((signal) =>
+          dispatcher.send({ message: structuredClone(sending), idempotencyKey: providerKey(m), signal }),
+        );
+        const patch = {
+          status: "sent" as const,
           reason: null,
           error: null,
           providerMessageId: result.providerMessageId,
           sentAt: clock.now(),
-        });
+          claimToken: null,
+          leaseUntil: null,
+        };
+        // Expect this attempt, not the claim: the send happened, so it must be recorded even if the claim moved.
+        const recorded = await storage.update(m.tenant, m.id, { status: "sending", attempts }, patch);
+        if (!recorded) logger.warn("outbox sent but not recorded", { id: m.id });
+        const done = recorded ? { ...sending, ...patch } : null;
         if (done) {
+          logger.info("outbox message sent", { id: done.id, destination: done.destination, attempts });
           this.summary.sent += 1;
           emit("sent", { message: done });
         }
@@ -539,6 +611,25 @@ export function openOutbox(options: OutboxOptions): Outbox {
         this.summary[dead ? "dead" : "failed"] += 1;
         emit(dead ? "dead" : "failed", { message: done, error: text });
       }
+    }
+  }
+
+  /** Aborts the dispatcher's signal at `sendTimeoutMs` and stops waiting for it then. */
+  async function withSendTimeout<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const controller = new AbortController();
+    let cancel = () => {};
+    const timedOut = new Promise<never>((_, reject) => {
+      cancel = clock.setTimer(() => {
+        const error = new Error(`The send took longer than ${o.sendTimeoutMs} ms.`);
+        error.name = "TimeoutError";
+        controller.abort(error);
+        reject(error);
+      }, o.sendTimeoutMs);
+    });
+    try {
+      return await Promise.race([fn(controller.signal), timedOut]);
+    } finally {
+      cancel();
     }
   }
 

@@ -59,10 +59,15 @@ function localAsUtc(date: Date, timeZone: string): number {
   );
 }
 
-/** The instant whose wall-clock time in `timeZone` is `local` (read as UTC). */
+/**
+ * The first instant whose wall-clock time in `timeZone` is `local` (read as UTC). When the clocks skip
+ * `local`, the instant they skip it at, so the result is never earlier than `local` on the wall.
+ */
 function fromLocal(local: number, timeZone: string): Date {
-  const guess = local - (localAsUtc(new Date(local), timeZone) - local);
-  return new Date(local - (localAsUtc(new Date(guess), timeZone) - guess));
+  const offset = (at: number) => localAsUtc(new Date(at), timeZone) - at;
+  const candidates = [local - offset(local - DAY_MS / 2), local - offset(local + DAY_MS / 2)];
+  const exact = candidates.filter((c) => localAsUtc(new Date(c), timeZone) === local);
+  return new Date(exact.length > 0 ? Math.min(...exact) : Math.max(...candidates));
 }
 
 /** When quiet hours end, if `now` is inside them; otherwise null. */
