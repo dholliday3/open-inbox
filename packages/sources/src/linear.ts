@@ -1,0 +1,126 @@
+// Format: Linear developer docs, "Webhooks" (https://linear.app/developers/webhooks).
+import { createHmac } from "node:crypto";
+import {
+  type Actor,
+  DEFAULTS,
+  type IncomingEvent,
+  type JsonObject,
+  Refusal,
+  type SourcePack,
+} from "@open-inbox/core";
+import {
+  child,
+  parseJsonObject,
+  readSecret,
+  readSkew,
+  type SecretOptions,
+  sameBytes,
+  text,
+  toDate,
+} from "./util.js";
+
+export type LinearOptions = SecretOptions & {
+  /** How far `webhookTimestamp` may be from now. Default 60 s, Linear's documented window. */
+  maxSkewMs?: number;
+};
+
+const PAST: Record<string, string> = { create: "created", update: "updated", remove: "removed" };
+
+/** `IssueLabel` → `issue_label`. */
+const snake = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+
+/** Linear issue and comment URLs carry the issue identifier: `.../issue/ENG-123/title#comment-...`. */
+function identifierFromUrl(url: string | undefined): string | undefined {
+  return url?.match(/\/issue\/([A-Za-z][A-Za-z0-9_]*-\d+)(?:[/#?]|$)/)?.[1];
+}
+
+function actorOf(body: JsonObject): Actor | undefined {
+  const raw = child(body, "actor");
+  if (!raw) return undefined;
+  const actor: Actor = {};
+  const id = text(raw, "id");
+  const name = text(raw, "name");
+  const email = text(raw, "email");
+  const kind = text(raw, "type");
+  if (id) actor.id = id;
+  if (name) actor.name = name;
+  if (email) actor.email = email;
+  // Linear's actor is a user, an OAuth client or an integration; only users are people.
+  if (kind) actor.isBot = kind.toLowerCase() !== "user";
+  return actor;
+}
+
+/** Linear workspace webhooks (Issue, Comment and the rest), signed with HMAC-SHA256 in `Linear-Signature`. */
+export function linear(options: LinearOptions): SourcePack {
+  const secret = readSecret("linear", options);
+  const maxSkewMs = readSkew("linear", options.maxSkewMs, DEFAULTS.maxSkewMs);
+
+  return {
+    name: "linear",
+    signed: secret !== undefined,
+
+    verify(request) {
+      if (secret === undefined) return;
+      const given = request.headers.get("linear-signature") ?? "";
+      const expected = createHmac("sha256", secret).update(request.rawBody).digest();
+      if (!/^[0-9a-fA-F]{64}$/.test(given) || !sameBytes(Buffer.from(given, "hex"), expected)) {
+        throw new Refusal(
+          "bad_signature",
+          "The Linear-Signature header is missing or doesn't match the body. Check the webhook's signing secret.",
+        );
+      }
+      let body: JsonObject;
+      try {
+        body = parseJsonObject(request.rawBody, "Linear");
+      } catch {
+        throw new Refusal("bad_request", "The Linear request body isn't a JSON object.");
+      }
+      const sentAt = body.webhookTimestamp;
+      if (typeof sentAt !== "number" || Math.abs(request.now.getTime() - sentAt) > maxSkewMs) {
+        throw new Refusal(
+          "stale_timestamp",
+          `The Linear webhookTimestamp is missing or more than ${maxSkewMs} ms from now. Check the server clock; replays are refused.`,
+        );
+      }
+    },
+
+    parse(request): IncomingEvent[] {
+      const body = parseJsonObject(request.rawBody, "Linear");
+      const delivery = request.headers.get("linear-delivery");
+      const entity = text(body, "type");
+      const action = text(body, "action");
+      const data = child(body, "data");
+      if (!delivery || !entity || !action || !data) {
+        throw new Error("A Linear webhook needs a Linear-Delivery header and type, action and data.");
+      }
+      const kind = snake(entity);
+      const url = text(body, "url");
+      const identifier =
+        kind === "issue"
+          ? (text(data, "identifier") ?? identifierFromUrl(url))
+          : kind === "comment"
+            ? (text(child(data, "issue"), "identifier") ?? identifierFromUrl(url))
+            : undefined;
+      const id = text(data, "id");
+      const subject = identifier ? `linear:issue:${identifier}` : id ? `linear:${kind}:${id}` : undefined;
+      // Only an event about the subject itself carries its version; a comment's updatedAt isn't its issue's.
+      const ownSubject = kind !== "comment" || !identifier;
+      const updatedAt = text(data, "updatedAt");
+      const actor = actorOf(body);
+      const event: IncomingEvent = {
+        sourceEventId: delivery,
+        type: `linear.${kind}.${PAST[action] ?? action}`,
+        trust: "internal",
+        occurredAt: toDate(body.createdAt) ?? toDate(body.webhookTimestamp) ?? request.now,
+        payload: body,
+      };
+      if (subject) {
+        event.subject = subject;
+        event.routeKey = subject;
+      }
+      if (subject && ownSubject && updatedAt) event.subjectVersion = updatedAt;
+      if (actor) event.actor = actor;
+      return [event];
+    },
+  };
+}

@@ -36,6 +36,16 @@ importers:
         specifier: 8.23.1
         version: 8.23.1
 
+  packages/sources:
+    dependencies:
+      '@open-inbox/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@open-inbox/fakes':
+        specifier: workspace:*
+        version: link:../../testing/fakes
+
   testing/conformance:
     dependencies:
       '@open-inbox/core':
@@ -45,6 +55,12 @@ importers:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@22.20.8)(vite@8.4.4(@types/node@22.20.8))
+
+  testing/fakes:
+    dependencies:
+      '@open-inbox/core':
+        specifier: workspace:*
+        version: link:../../packages/core
 
 packages:
 
