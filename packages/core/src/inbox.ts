@@ -1,6 +1,7 @@
 import { cleanStrings } from "./clean.js";
 import { backoffMs } from "./defaults.js";
 import { isRefusal, OpenInboxError, Refusal } from "./errors.js";
+import { type Inspection, type InspectQuery, inspectLedger } from "./inspect.js";
 import type {
   DeliveryInput,
   DeliveryResult,
@@ -50,21 +51,6 @@ export type DrainResult =
 export interface SweepResult {
   classified: number;
   routes: Array<RouteRef & { result: DrainResult }>;
-}
-
-export interface InspectQuery {
-  tenant?: string;
-  routeKey?: string;
-  source?: string;
-  status?: EventStatus[];
-  eventIds?: string[];
-  limit?: number;
-}
-
-export interface Inspection {
-  events: InboxEvent[];
-  batches: Batch[];
-  route: Route | null;
 }
 
 export interface HandleOptions {
@@ -860,24 +846,8 @@ export function openInbox(options: InboxOptions): Inbox {
     drain,
     sweep,
     async inspect(query = {}) {
-      const tenant = tenantOf(query.tenant);
-      const events = await storage.listEvents({
-        tenant,
-        ...(query.routeKey !== undefined ? { routeKey: query.routeKey } : {}),
-        ...(query.source !== undefined ? { source: query.source } : {}),
-        ...(query.status !== undefined ? { status: query.status } : {}),
-        ...(query.eventIds !== undefined ? { eventIds: query.eventIds } : {}),
-        limit: query.limit ?? 100,
-      });
-      const batchIds = [...new Set(events.flatMap((e) => (e.batchId ? [e.batchId] : [])))];
-      const batches =
-        query.routeKey !== undefined
-          ? await storage.listBatches({ tenant, routeKey: query.routeKey, limit: query.limit ?? 100 })
-          : batchIds.length > 0
-            ? await storage.listBatches({ tenant, batchIds })
-            : [];
-      const route = query.routeKey !== undefined ? await storage.getRoute(tenant, query.routeKey) : null;
-      return { events, batches, route };
+      const { tenant, ...rest } = query;
+      return inspectLedger(storage, tenantOf(tenant), rest);
     },
     async replay({ tenant, eventIds }) {
       const t = tenantOf(tenant);

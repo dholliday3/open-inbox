@@ -1,7 +1,7 @@
-import { memoryStorage, openInbox } from "@open-inbox/core";
-import { eveRuntime } from "@open-inbox/eve";
-import { memoryOutboxStorage, openOutbox } from "@open-inbox/outbox";
-import { linear } from "@open-inbox/sources";
+import { memoryStorage, openInbox } from "open-inbox";
+import { eveRuntime } from "open-inbox/eve";
+import { memoryOutboxStorage, openOutbox } from "open-inbox/outbox";
+import { linear } from "open-inbox/sources";
 import lab from "../channels/lab.ts";
 
 /** Test-only secret; a real agent passes its secret from its config. */

@@ -8,11 +8,10 @@ export {
   type InboxEventMap,
   type InboxEventName,
   type IngestResult,
-  type Inspection,
-  type InspectQuery,
   openInbox,
   type SweepResult,
 } from "./inbox.js";
+export { type Inspection, type InspectQuery, inspectLedger } from "./inspect.js";
 export * from "./interfaces.js";
 export { compareVersions, memoryStorage } from "./memory-storage.js";
 export {

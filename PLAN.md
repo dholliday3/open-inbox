@@ -55,6 +55,7 @@ packages/sources     linear, resend-inbound, posthog, standard-webhooks, timer
 packages/eve         eve custom channel, delivery to sessions, sweep schedule, outbox tool
 packages/outbox      the outbox: policies, OutboxStorage, dispatchers for slack, resend, webhook
 packages/cli         open-inbox migrate | replay | inspect
+packages/open-inbox  the published package: re-exports, subpaths and the open-inbox bin
 packages/dbos        later: the DBOS engine (M9)
 packages/bench       private: load tests and the triage eval
 testing/             fake providers (Linear, Resend, PostHog), a fake runtime, a scripted clock
@@ -63,7 +64,7 @@ testing/scenarios    the scenario library (YAML)
 examples/eve-agent   a minimal eve agent using open-inbox, used by the end-to-end tests
 ```
 
-The published package `open-inbox` re-exports `core`, with subpaths `open-inbox/pg`, `/sources`, `/eve`, `/outbox` and `/dbos`.
+The published package `open-inbox` re-exports `core`, with subpaths `open-inbox/pg`, `/sources`, `/eve`, `/outbox` and `/dbos`. `/dbos` comes with M9. The example eve agent imports only from `open-inbox`, so CI's eve evals run through the package.
 
 **Tooling:** match open-connect exactly:
 - pnpm 10.28.0, Biome 2.6.11, TypeScript 7.0.2, Vitest 5.1.2;

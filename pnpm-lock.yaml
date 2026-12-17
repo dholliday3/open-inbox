@@ -23,21 +23,12 @@ importers:
 
   examples/eve-agent:
     dependencies:
-      '@open-inbox/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      '@open-inbox/eve':
-        specifier: workspace:*
-        version: link:../../packages/eve
-      '@open-inbox/outbox':
-        specifier: workspace:*
-        version: link:../../packages/outbox
-      '@open-inbox/sources':
-        specifier: workspace:*
-        version: link:../../packages/sources
       eve:
         specifier: 1.16.0
         version: 1.16.0(ai@7.1.10(zod@4.6.7))(just-bash@3.6.4)(vite@8.4.4(@types/node@22.20.8)(yaml@2.9.1))
+      open-inbox:
+        specifier: workspace:*
+        version: link:../../packages/open-inbox
     devDependencies:
       just-bash:
         specifier: 3.6.4
@@ -62,6 +53,28 @@ importers:
         specifier: 8.23.1
         version: 8.23.1
 
+  packages/cli:
+    dependencies:
+      '@open-inbox/core':
+        specifier: workspace:*
+        version: link:../core
+      '@open-inbox/postgres':
+        specifier: workspace:*
+        version: link:../postgres
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@open-inbox/fakes':
+        specifier: workspace:*
+        version: link:../../testing/fakes
+      '@open-inbox/sources':
+        specifier: workspace:*
+        version: link:../sources
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
+
   packages/core: {}
 
   packages/eve:
@@ -73,6 +86,34 @@ importers:
       '@open-inbox/outbox':
         specifier: workspace:*
         version: link:../outbox
+      eve:
+        specifier: 1.16.0
+        version: 1.16.0(ai@7.1.10(zod@4.6.7))(just-bash@3.6.4)(vite@8.4.4(@types/node@22.20.8)(yaml@2.9.1))
+
+  packages/open-inbox:
+    dependencies:
+      '@open-inbox/cli':
+        specifier: workspace:*
+        version: link:../cli
+      '@open-inbox/core':
+        specifier: workspace:*
+        version: link:../core
+      '@open-inbox/eve':
+        specifier: workspace:*
+        version: link:../eve
+      '@open-inbox/outbox':
+        specifier: workspace:*
+        version: link:../outbox
+      '@open-inbox/postgres':
+        specifier: workspace:*
+        version: link:../postgres
+      '@open-inbox/sources':
+        specifier: workspace:*
+        version: link:../sources
+    devDependencies:
+      '@open-inbox/fakes':
+        specifier: workspace:*
+        version: link:../../testing/fakes
       eve:
         specifier: 1.16.0
         version: 1.16.0(ai@7.1.10(zod@4.6.7))(just-bash@3.6.4)(vite@8.4.4(@types/node@22.20.8)(yaml@2.9.1))
