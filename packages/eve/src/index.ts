@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   Batch,
   DeliveryInput,
@@ -123,17 +123,13 @@ export function eveRuntime(options: EveRuntimeOptions): EveRuntime {
       const input = { batch, events, route };
       const send: SendOptions = {
         auth: options.auth ?? appAuth ?? APP_AUTH,
-        idempotencyKey: `open-inbox:${batch.tenant}:${batch.id}`,
+        idempotencyKey: deliveryKey(batch.tenant, batch.id),
         turnPolicy: turnPolicy(input),
       };
       const message = format(input);
 
-      if (route.sessionId) {
-        if (!attachSession) {
-          throw new EveNotBoundError(
-            "open-inbox can't continue this route's session until an inbox request reaches this process. The batch is retried.",
-          );
-        }
+      // Only requests lend attachSession; before the first one after a restart, the route starts a new session.
+      if (route.sessionId && attachSession) {
         const session = attachSession(route.sessionId);
         try {
           const delivery = await session.send(message, send);
@@ -187,12 +183,25 @@ function defaultTurnPolicy({ events }: FormatInput): TurnPolicy {
   return events.some((e) => e.urgency === "high") ? "steer" : "queue";
 }
 
-/** The default message: one block per event, untrusted content fenced and labelled. */
+/** eve refuses idempotency keys over 256 characters, so a long tenant is hashed. */
+function deliveryKey(tenant: string, batchId: string): string {
+  const key = `open-inbox:${tenant}:${batchId}`;
+  return key.length <= 256
+    ? key
+    : `open-inbox:${createHash("sha256").update(`${tenant}\n${batchId}`).digest("hex")}`;
+}
+
+/** One line of plain text: control characters and line breaks can't start a fake event. */
+function oneLine(value: string): string {
+  return value.replace(/[\p{Cc}\u2028\u2029]+/gu, " ");
+}
+
+/** The default message: one block per event; an untrusted event's head and payload are fenced together. */
 export function formatBatch({ events, route }: FormatInput): string {
   const fence = `untrusted-${randomUUID()}`;
   const untrusted = events.some((e) => e.trust === "untrusted");
   const lines = [
-    `${events.length === 1 ? "1 new event" : `${events.length} new events`} from open-inbox on route ${route.routeKey}.`,
+    `${events.length === 1 ? "1 new event" : `${events.length} new events`} from open-inbox on route ${oneLine(route.routeKey)}.`,
   ];
   if (untrusted) {
     lines.push(
@@ -202,15 +211,21 @@ export function formatBatch({ events, route }: FormatInput): string {
   events.forEach((event, i) => {
     const who = event.actor?.name ?? event.actor?.email ?? event.actor?.id;
     const head = [
-      `${i + 1}. ${event.type}`,
+      event.type,
       event.subject,
       who ? `by ${who}${event.actor?.isBot ? " (bot)" : ""}` : null,
-      event.urgency === "high" ? "URGENT" : null,
-      event.trust === "untrusted" ? "UNTRUSTED" : "internal",
       event.occurredAt.toISOString(),
-    ].filter(Boolean);
+    ]
+      .filter((part): part is string => Boolean(part))
+      .map(oneLine)
+      .join(" · ");
     const body = JSON.stringify(event.payload);
-    lines.push("", head.join(" · "), event.trust === "untrusted" ? `<${fence}>\n${body}\n</${fence}>` : body);
+    const urgent = event.urgency === "high" ? " · URGENT" : "";
+    if (event.trust === "untrusted") {
+      lines.push("", `${i + 1}. UNTRUSTED event${urgent}`, `<${fence}>`, head, body, `</${fence}>`);
+    } else {
+      lines.push("", `${i + 1}. internal · ${head}${urgent}`, body);
+    }
   });
   return lines.join("\n");
 }
@@ -218,7 +233,10 @@ export function formatBatch({ events, route }: FormatInput): string {
 export interface OutboxSendToolOptions {
   /** The outbox destinations the agent may send to. Others are refused. */
   destinations: string[];
-  tenant?: string;
+  /** The outbox tenant, or a function of the calling session when one agent serves several tenants. */
+  tenant?: string | ((ctx: { sessionId: string }) => string);
+  /** Let the model mark a message urgent, which skips pacing and digests. Off by default. */
+  allowUrgent?: boolean;
   description?: string;
 }
 
@@ -249,7 +267,7 @@ export function outboxSendTool(
         },
         subject: { type: "string" },
         body: { type: "string" },
-        urgency: { type: "string", enum: ["normal", "high"] },
+        ...(options.allowUrgent ? { urgency: { type: "string", enum: ["normal", "high"] } } : {}),
       },
     },
     async execute(input, ctx) {
@@ -260,13 +278,15 @@ export function outboxSendTool(
       if (typeof recipient !== "string" || recipient === "" || typeof body !== "string" || body === "") {
         return { status: "refused", reason: "recipient and body are required" };
       }
+      const tenant =
+        typeof options.tenant === "function" ? options.tenant({ sessionId: ctx.session.id }) : options.tenant;
       const queued = await outbox.send({
-        ...(options.tenant !== undefined ? { tenant: options.tenant } : {}),
+        ...(tenant !== undefined ? { tenant } : {}),
         destination,
         recipient,
         body,
         ...(typeof subject === "string" ? { subject } : {}),
-        urgency: urgency === "high" ? "high" : "normal",
+        urgency: options.allowUrgent && urgency === "high" ? "high" : "normal",
         idempotencyKey: `eve:${ctx.session.id}:${ctx.callId}`,
       });
       await outbox.dispatch({ tenant: queued.tenant, ids: [queued.id] }).catch(() => undefined);

@@ -115,9 +115,13 @@ export default outboxSendTool(outbox, { destinations: ["slack"] });
 
 **Delivery.** A route with no session starts one with `to(channel, target).send`. A route with a session continues it by id. The idempotency key is `open-inbox:<tenant>:<batch id>`, so a retried batch is one turn. A session eve reports as stranded or ended is ended (if stranded) and replaced by a new one, once, and the batch isn't failed for it.
 
-**Handles.** eve lends `to` and `attachSession` only inside a request or a schedule run. The channel's routes and the sweep schedule bind them, and timer-driven drains in the same process reuse them. Until the first inbox request or sweep after a restart, a batch waits with `EveNotBoundError` and is tried again every `retry.baseMs` without using up an attempt. A route that already has a session waits for an inbox request, since eve lends `attachSession` only to requests; a route fed only by `inbox.ingest` (timers) can wait until one arrives. The sweep runs every minute, so a restart delays a new route by about a minute.
+**Handles.** eve lends `to` and `attachSession` only inside a request or a schedule run. The channel's routes and the sweep schedule bind them, and timer-driven drains in the same process reuse them. Until the first inbox request or sweep after a restart, a batch waits with `EveNotBoundError` and is tried again every `retry.baseMs` without using up an attempt, so mount the sweep: it runs every minute. eve lends `attachSession` only to requests, so a route with a session whose next batch is driven by the sweep before any inbox request reaches the process starts a new session, and the route moves to it.
 
-**`outboxSendTool`** gives the agent one tool that enqueues through the outbox and dispatches at once. Its idempotency key is the session id and tool call id, so a retried tool call sends once. It refuses a destination not in its list. Approval, pacing and budgets still apply: a customer email comes back `waiting_approval`.
+**Destinations must be stable.** eve dedupes idempotency keys within one session. If a batch was accepted but the process stopped before recording it, and that session then ended, the retry starts a new session and the batch is delivered again. `destination` should give the same address for the same route so the new session is found by key; Slack's channel targets do.
+
+**`outboxSendTool`** gives the agent one tool that enqueues through the outbox and dispatches at once. Its idempotency key is the session id and tool call id, so a retried tool call sends once. It refuses a destination not in its list. `tenant` is a string or `({ sessionId }) → string`. The model can mark a message urgent, which skips pacing and digests, only with `allowUrgent: true`. Approval and budgets still apply: a customer email comes back `waiting_approval`.
+
+**Formatting.** The default `format` puts each untrusted event's head (type, subject, sender) and payload inside a fence with a random tag, and flattens line breaks in every head field, so a sender's name can't start a fake event.
 
 ## 4. Extension points
 
