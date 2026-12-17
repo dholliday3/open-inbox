@@ -9,7 +9,7 @@ What the agent sends is paced, held for quiet hours, digested, or approved by a 
 
 It follows Anthropic's [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents) and plugs into eve first. It doesn't rebuild what the runtime already does: durable runs, sessions, timers and human-in-the-loop stay with the runtime.
 
-**Status:** M0–M8 are built: the ledger, rules, routing and batching, the Postgres engine, the sources (Linear, Resend inbound, PostHog, Standard Webhooks, timers), triage, the outbox, the eve adapter, the CLI, and a load test. Every test runs against fake providers that sign like the real ones. Nothing has run against real Linear, Resend or PostHog webhooks, or a real eve agent posting to Slack, yet. The DBOS engine (M9) isn't built.
+**Status:** M0–M5, M7 and M8 are built: the ledger, rules, routing and batching, the Postgres engine, the sources (Linear, Resend inbound, PostHog, Standard Webhooks, timers), triage, the outbox, the eve adapter, the CLI, and a load test. M6, wiring it into Dwight in ServicePro, isn't done, and the triage eval waits on it. Every test runs against fake providers that sign like the real ones. Nothing has run against real Linear, Resend or PostHog webhooks, or a real eve agent posting to Slack, yet. The DBOS engine (M9) isn't built.
 
 - [docs/design.md](docs/design.md): what it is, how it works, and why.
 - [PLAN.md](PLAN.md): the public API, and milestones M0–M9, each with how it's proven.
@@ -21,10 +21,11 @@ It follows Anthropic's [Building always-on agents](https://claude.com/resources/
 
 ## Install
 
-open-inbox isn't on npm yet. Until it is, build it from this repo (Node 22.18 or later; 24 for eve) and add `packages/open-inbox` to your app as a local or git dependency.
+open-inbox isn't on npm yet. Publishing it means publishing all seven packages (`open-inbox` and the six `@open-inbox/*` packages it re-exports). Until then, build it from this repo (Node 22.18 or later; 24 for eve) and add `packages/open-inbox` to your app as a local path dependency. Your app brings its own `pg`:
 
 ```sh
-pnpm install && pnpm build
+pnpm install && pnpm build             # in this repo
+npm install /path/to/open-inbox/packages/open-inbox pg
 ```
 
 Then create its tables in your Postgres. They go in their own schema, `open_inbox` by default:
@@ -93,12 +94,12 @@ Not on eve? Use `callbackRuntime(async ({ events, route, batch }) => ...)` from 
 
 ```sh
 npx open-inbox migrate                                   # create or upgrade the tables
-npx open-inbox inspect --route linear:issue:<issue id>   # what arrived, what was decided and why, the batches
+npx open-inbox inspect --route linear:issue:<issue UUID> # what arrived, what was decided and why, the batches
 npx open-inbox inspect --status dead,failed --limit 20
 npx open-inbox replay --event <id> --event <id>          # run rules and delivery again; the next sweep picks them up
 ```
 
-Each command takes `--schema` and `--tenant`, and connects with `--url` or `DATABASE_URL`. `inspect` leaves payloads out unless you pass `--payload`.
+Each command takes `--schema` and connects with `DATABASE_URL` (or `--url`, which shows the password in `ps` and shell history). `inspect` and `replay` take `--tenant`, which defaults to `default`; with tenancy on, always pass it. The route key uses Linear's issue UUID, not the `ENG-12` identifier. `inspect` leaves payloads out unless you pass `--payload`.
 
 ## The idea in one picture
 

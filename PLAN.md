@@ -91,7 +91,7 @@ export const inbox = openInbox({
   ],
   rules: [
     { name: "ignore-bot-edits", match: { source: "linear", actor: { isBot: true } }, then: "drop" },
-    { name: "urgent-bugs", match: { type: "linear.issue.created", "payload.priority": 1 }, then: "deliver", urgency: "high" },
+    { name: "urgent-bugs", match: { type: "linear.issue.created", "payload.data.priority": 1 }, then: "deliver", urgency: "high" },
   ],
   defaultAction: "keep",
   triage: undefined,                        // or (event) => decide(...) for a cheap model check

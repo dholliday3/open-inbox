@@ -20,6 +20,7 @@ describe("open-inbox CLI arguments", () => {
   it.each([
     [["inspect"], {}, "Pass --url or set DATABASE_URL"],
     [["inspect", "--status", "sent"], { DATABASE_URL: "postgres://x" }, 'Unknown status "sent"'],
+    [["inspect", "--status", "toString"], { DATABASE_URL: "postgres://x" }, 'Unknown status "toString"'],
     [["inspect", "--limit", "0"], { DATABASE_URL: "postgres://x" }, "--limit must be"],
     [["replay"], { DATABASE_URL: "postgres://x" }, "Name the events to replay"],
     [["replay", "--evnt", "a"], { DATABASE_URL: "postgres://x" }, "Unknown option '--evnt'"],
@@ -114,6 +115,12 @@ describe.skipIf(!databaseUrl)("open-inbox CLI on Postgres", () => {
     const { io, err } = capture();
     expect(await main(["migrate", "--schema", 'x"; drop table y; --'], io, env)).toBe(1);
     expect(err.join("\n")).toMatch(/schema/i);
+  });
+
+  it("inspect on a schema without tables says to migrate", async () => {
+    const { io, err } = capture();
+    expect(await main(["inspect", "--schema", `${schema}_none`], io, env)).toBe(1);
+    expect(err.join("\n")).toContain("Run `open-inbox migrate`");
   });
 
   it("inspect shows one tenant's events and batches, without payloads unless asked", async () => {

@@ -1,42 +1,74 @@
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { fakeLinear } from "@open-inbox/fakes";
 import { describe, expect, it } from "vitest";
 
+const root = fileURLToPath(new URL("..", import.meta.url));
+
 describe("the open-inbox package", () => {
-  it("serves the README's imports from one package, and they work together", async () => {
+  it("builds every subpath's dist file from a source file of the same name", () => {
+    const pkg = JSON.parse(readFileSync(`${root}/package.json`, "utf8"));
+    for (const [subpath, target] of Object.entries<Record<string, string>>(pkg.exports)) {
+      const name = subpath === "." ? "index" : subpath.slice(2);
+      expect(target).toEqual({
+        "open-inbox-source": `./src/${name}.ts`,
+        types: `./dist/${name}.d.ts`,
+        default: `./dist/${name}.js`,
+      });
+      expect(existsSync(`${root}/src/${name}.ts`)).toBe(true);
+    }
+    expect(Object.keys(pkg.exports)).toEqual([".", "./pg", "./sources", "./outbox", "./eve"]);
+    expect(pkg.bin).toEqual({ "open-inbox": "./dist/bin.js" });
+  });
+
+  it("serves the README's imports from one package, and its rule delivers only the urgent issue", async () => {
     const { openInbox, memoryStorage, callbackRuntime } = await import("open-inbox");
-    const { postgres, migrate } = await import("open-inbox/pg");
+    const { postgres, postgresOutbox, migrate } = await import("open-inbox/pg");
     const { linear, resendInbound, posthog } = await import("open-inbox/sources");
-    const { openOutbox, resendDispatcher } = await import("open-inbox/outbox");
+    const { openOutbox, slackDispatcher } = await import("open-inbox/outbox");
     const { eveRuntime, outboxSendTool } = await import("open-inbox/eve");
     for (const fn of [
       postgres,
+      postgresOutbox,
       migrate,
       resendInbound,
       posthog,
       openOutbox,
-      resendDispatcher,
-      eveRuntime,
-      outboxSendTool,
+      slackDispatcher,
     ]) {
       expect(fn).toBeTypeOf("function");
     }
+    expect(eveRuntime).toBeTypeOf("function");
+    expect(outboxSendTool).toBeTypeOf("function");
 
     const delivered: string[] = [];
     const inbox = openInbox({
       storage: memoryStorage(),
       sources: [linear({ secret: "lin_wh_package" })],
+      rules: [
+        {
+          name: "urgent-bugs",
+          match: { type: "linear.issue.created", payload: { data: { priority: 1 } } },
+          then: "deliver",
+        },
+      ],
+      defaultAction: "keep",
       production: true,
-      defaultAction: "deliver",
       batch: { settleMs: 1, maxWaitMs: 10 },
       runtime: callbackRuntime(async ({ events }) => {
-        delivered.push(...events.map((e) => e.type));
+        delivered.push(...events.map((e) => `${e.rule}`));
       }),
     });
-    const response = await inbox.handle(fakeLinear("lin_wh_package").issueCreated(), { source: "linear" });
-    expect(response.status).toBe(200);
-    await new Promise((r) => setTimeout(r, 50));
+    const lin = fakeLinear("lin_wh_package");
+    expect((await inbox.handle(lin.issueCreated(), { source: "linear" })).status).toBe(200);
+    expect(
+      (await inbox.handle(lin.issueCreated({ id: "low", priority: 3 }), { source: "linear" })).status,
+    ).toBe(200);
+    for (let i = 0; i < 100 && delivered.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
     await inbox.idle();
+    const { events } = await inbox.inspect();
     await inbox.close();
-    expect(delivered).toHaveLength(1);
+    expect(delivered).toEqual(["urgent-bugs"]);
+    expect(events.map((e) => e.status).sort()).toEqual(["delivered", "kept"]);
   });
 });

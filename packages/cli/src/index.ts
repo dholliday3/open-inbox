@@ -49,6 +49,10 @@ export async function main(
   env: Record<string, string | undefined> = process.env,
 ): Promise<number> {
   const [command, ...rest] = argv;
+  if (rest.includes("--help") || rest.includes("-h")) {
+    io.out(USAGE);
+    return 0;
+  }
   try {
     switch (command) {
       case "migrate":
@@ -71,6 +75,12 @@ export async function main(
     if (error instanceof UsageError) {
       io.err(`${error.message}\n\n${USAGE}`);
       return 2;
+    }
+    if ((error as { code?: unknown }).code === "42P01") {
+      io.err(
+        "No open-inbox tables in that schema. Run `open-inbox migrate` with the same --schema, or check --schema.",
+      );
+      return 1;
     }
     if (error instanceof OpenInboxError) {
       io.err(error.message);
@@ -138,7 +148,7 @@ async function inspect(args: string[], io: Io, env: Record<string, string | unde
     }),
   );
   const status = values.status?.split(",").map((s) => {
-    if (!(s in STATUSES)) {
+    if (!Object.hasOwn(STATUSES, s)) {
       throw new UsageError(`Unknown status "${s}". Use one of: ${Object.keys(STATUSES).join(", ")}.`);
     }
     return s as EventStatus;
