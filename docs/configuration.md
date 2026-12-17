@@ -38,15 +38,21 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 | `defaultAction` | `"keep"` | What happens to an event no rule matches: `"deliver"`, `"keep"` or `"drop"`. "Keep" records it without a turn, which is the start-quiet default |
 | `triage` | none | `(event, ctx) → { action: "deliver" \| "ignore", urgency?, reason }`. Unsure must return `deliver` |
 | `routeKey` | the source pack's default | `(event) → string`. A rule can override it per event |
-| `batch.settleMs` | measured; until then 2,000 ms (Connie's `INBOX_BATCH_MS`) | Wait this long after the last event on a route before delivering |
-| `batch.maxWaitMs` | measured | Deliver even if events keep arriving |
-| `batch.maxEvents` | measured | Split a batch bigger than this |
+| `batch.settleMs` | 2,000 ms (Connie's `INBOX_BATCH_MS`; docs/defaults.md has the load test) | Wait this long after the last event on a route before delivering |
+| `batch.maxWaitMs` | 30,000 ms, unmeasured | Deliver even if events keep arriving |
+| `batch.maxEvents` | 50, unmeasured | Split a batch bigger than this |
 | `retry` | 5 attempts with backoff (Connie's outbox engine) | For delivery and dispatch |
-| `spend.turnsPerRoutePerHour`, `spend.turnsPerSourcePerHour` | measured | Hold and later batch events beyond these. The source budget spans routes, so batches are counted under a per-tenant spend lock while it is set |
+| `spend.turnsPerRoutePerHour`, `spend.turnsPerSourcePerHour` | none (off) | Hold and later batch events beyond these. The source budget spans routes, so batches are counted under a per-tenant spend lock while it is set |
 | `tenancy` | off | `{ from: (req) => tenantId }` to turn it on |
 | `retention.payloadDays` | open question in PLAN | How long payloads are kept; metadata is kept longer |
 | `production` | **required** | Refuses `allowUnsigned` when true |
 | `redact` | none | `(event) → event` before storage |
+| `maxBodyBytes` | 1 MiB, unmeasured | A bigger webhook body is refused with `too_large` before it is verified |
+| `leases.classifyMs` | 30 s, unmeasured | How long a classify claim lasts before the sweep may take it over |
+| `triageTimeoutMs` | 10 s, unmeasured | A slower triage counts as unsure, so the event is delivered |
+| `enrichTimeoutMs` | 10 s, unmeasured | A slower `enrich` fails, and classify retries the event |
+| `deliveryTimeoutMs` | 60 s, unmeasured | A slower delivery is treated as failed and retried with the same batch id |
+| `autoDrain` | `true` | Classify and drain in the same process after `handle` acknowledges. With `false`, only `process`, `drain` and `sweep` do work |
 | `clock`, `ids`, `logger` | system clock, random ids, silent | For tests and logging |
 
 ### Source packs

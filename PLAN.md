@@ -234,6 +234,8 @@ Read eve's installed docs first: `node_modules/eve/docs/channels/custom.mdx`, `.
 - The triage eval reports precision and recall of "worth a turn" against human labels, with cost per event.
 - Every default is measured, or marked "unmeasured" with its source.
 
+*Status:* the load report and every default are in `docs/defaults.md`. The triage eval's tools (`open-inbox-bench export` and `triage`) are built and tested; the eval itself waits for a labelled export of Dwight's ledger, after M6.
+
 ### M9. Optional: DBOS engine and firehose intake (about 1 week; only on a trigger)
 **Trigger, either of:**
 - a consumer without its own durable runtime;
