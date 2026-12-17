@@ -36,14 +36,18 @@ export interface LoadResult {
   lost: number;
   /** Delivered events per second over the whole run, from the first webhook to the last delivery, batching waits included. */
   drainPerSec: number;
-  /** How long after its batch was due (settle, max wait or a full batch) each event reached the agent. */
+  /** How long after its batch was due (settle, max wait or a full batch, timed from `receivedAt`) each event reached the agent. */
   lagMs: Spread;
+  /** Batches delivered more than 10 ms before they were due: a batching bug. Must be 0. */
+  earlyBatches: number;
   batches: number;
   eventsPerBatch: Spread;
   /** Inserts, updates and deletes on open-inbox's tables per 1,000 events. */
   rowWritesPer1k: number;
-  /** Dead tuples left on open-inbox's tables per 1,000 events, before autovacuum. */
+  /** Dead tuples left on open-inbox's tables per 1,000 events. An undercount if `autovacuums` is above 0. */
   deadTuplesPer1k: number;
+  /** Autovacuum runs on open-inbox's tables during the step. */
+  autovacuums: number;
   /** WAL written per 1,000 events (the whole server's, so run on a quiet database). */
   walBytesPer1k: number;
 }
@@ -65,24 +69,25 @@ export async function runLoad(options: LoadOptions): Promise<LoadResult> {
     const walBefore = await lsn(admin);
     const statsBefore = await tableStats(admin, schema);
 
-    const arrived = new Map<string, number>();
     const deliveries = new Map<string, number>();
     const lags: number[] = [];
     const sizes: number[] = [];
     let lastDelivery = 0;
+    let earlyBatches = 0;
     const record = (input: DeliveryInput) => {
       const now = Date.now();
       lastDelivery = now;
       sizes.push(input.events.length);
-      const times = input.events.map((e) => arrived.get(e.sourceEventId) ?? now);
+      const times = input.events.map((e) => e.receivedAt.getTime());
       const last = Math.max(...times);
       const due =
         input.events.length >= batch.maxEvents
           ? last
           : Math.min(last + batch.settleMs, Math.min(...times) + batch.maxWaitMs);
+      if (now < due - 10) earlyBatches++;
       for (const e of input.events) {
         deliveries.set(e.sourceEventId, (deliveries.get(e.sourceEventId) ?? 0) + 1);
-        lags.push(Math.max(0, now - due));
+        lags.push(now - due);
       }
     };
 
@@ -93,8 +98,8 @@ export async function runLoad(options: LoadOptions): Promise<LoadResult> {
       defaultAction: "deliver",
       batch,
       runtime: callbackRuntime(async (input) => {
-        if (options.runtimeMs) await sleep(options.runtimeMs);
         record(input);
+        if (options.runtimeMs) await sleep(options.runtimeMs);
         return { sessionId: `s-${input.route.routeKey}` };
       }),
     });
@@ -110,14 +115,12 @@ export async function runLoad(options: LoadOptions): Promise<LoadResult> {
       if (wait > 0) await sleep(wait);
       inFlight.push(
         (async () => {
-          const { request, sourceEventId } = linearRequest(i, options.routes, start);
+          const request = linearRequest(i, options.routes, start);
           const t0 = performance.now();
           const response = await inbox.handle(request, { source: "linear" });
           handleMs.push(performance.now() - t0);
-          if (response.status === 200) {
-            accepted++;
-            arrived.set(sourceEventId, Date.now());
-          } else refused++;
+          if (response.status === 200) accepted++;
+          else refused++;
         })(),
       );
     }
@@ -149,10 +152,12 @@ export async function runLoad(options: LoadOptions): Promise<LoadResult> {
       lost: accepted - delivered,
       drainPerSec: round(delivered / Math.max(0.001, (lastDelivery - start) / 1000)),
       lagMs: rounded(spread(lags)),
+      earlyBatches,
       batches: sizes.length,
       eventsPerBatch: spread(sizes),
       rowWritesPer1k: per1k(statsAfter.writes - statsBefore.writes),
       deadTuplesPer1k: per1k(statsAfter.dead),
+      autovacuums: statsAfter.autovacuums - statsBefore.autovacuums,
       walBytesPer1k: per1k(walBytes),
     };
   } finally {
@@ -163,11 +168,7 @@ export async function runLoad(options: LoadOptions): Promise<LoadResult> {
 }
 
 /** A signed Linear comment on one of `routes` issues. Comments carry no issue version, so arrival order can't mark one stale. */
-function linearRequest(
-  i: number,
-  routes: number,
-  start: number,
-): { request: Request; sourceEventId: string } {
+function linearRequest(i: number, routes: number, start: number): Request {
   const issue = i % routes;
   const issueId = `00000000-0000-4000-8000-${String(issue).padStart(12, "0")}`;
   const id = `00000000-0000-4000-9000-${String(i).padStart(12, "0")}`;
@@ -203,22 +204,30 @@ function linearRequest(
       "linear-signature": createHmac("sha256", SECRET).update(body).digest("hex"),
     },
   });
-  return { request, sourceEventId: `${webhookId}:Comment:create:${id}:${at}` };
+  return request;
 }
 
 async function lsn(db: pg.Pool): Promise<string> {
   return (await db.query<{ l: string }>("select pg_current_wal_lsn()::text as l")).rows[0]?.l ?? "0/0";
 }
 
-async function tableStats(db: pg.Pool, schema: string): Promise<{ writes: number; dead: number }> {
+async function tableStats(
+  db: pg.Pool,
+  schema: string,
+): Promise<{ writes: number; dead: number; autovacuums: number }> {
   const row = (
-    await db.query<{ writes: string | null; dead: string | null }>(
-      `select sum(n_tup_ins + n_tup_upd + n_tup_del) as writes, sum(n_dead_tup) as dead
+    await db.query<{ writes: string | null; dead: string | null; av: string | null }>(
+      `select sum(n_tup_ins + n_tup_upd + n_tup_del) as writes, sum(n_dead_tup) as dead,
+              sum(autovacuum_count) as av
        from pg_stat_user_tables where schemaname = $1`,
       [schema],
     )
   ).rows[0];
-  return { writes: Number(row?.writes ?? 0), dead: Number(row?.dead ?? 0) };
+  return {
+    writes: Number(row?.writes ?? 0),
+    dead: Number(row?.dead ?? 0),
+    autovacuums: Number(row?.av ?? 0),
+  };
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

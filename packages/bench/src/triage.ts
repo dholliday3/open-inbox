@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { InboxEvent, Triage, Urgency } from "@open-inbox/core";
+import { DEFAULTS, type InboxEvent, type Triage, type Urgency } from "@open-inbox/core";
 
 export interface TriageCase {
   id: string;
@@ -17,15 +17,15 @@ export interface TriageReport {
   falsePositives: number;
   falseNegatives: number;
   trueNegatives: number;
-  /** Of the events triage delivered, the share a person said were worth a turn. */
-  precision: number;
-  /** Of the events worth a turn, the share triage delivered. The one that matters most. */
-  recall: number;
+  /** Of the events triage delivered, the share a person said were worth a turn. Null if it delivered none. */
+  precision: number | null;
+  /** Of the events worth a turn, the share triage delivered. The one that matters most. Null if none were. */
+  recall: number | null;
   /** Of the worthwhile events triage delivered that have a labelled urgency, the share it gave the same urgency. */
   urgencyAgreement: number | null;
   /** What triage spent per event, if `spent` was given. */
   costPerEvent: number | null;
-  /** Triage calls that threw or timed out; each counts as `deliver`, as the inbox does. */
+  /** Triage calls that threw or passed `timeoutMs`; each counts as `deliver`, as the inbox does. */
   errors: number;
   /** Ids of worthwhile events triage would have ignored. */
   missed: string[];
@@ -37,6 +37,7 @@ export interface TriageEvalOptions {
   triage: Triage;
   /** Total spent so far, read before and after the run (dollars, tokens, whatever the app counts). */
   spent?: () => number;
+  /** Default `DEFAULTS.triageTimeoutMs`, as the inbox uses. */
   timeoutMs?: number;
 }
 
@@ -55,13 +56,23 @@ export async function runTriageEval(options: TriageEvalOptions): Promise<TriageR
   const missed: string[] = [];
   for (const c of cases) {
     let action: "deliver" | "ignore" = "deliver";
-    let urgency: Urgency | undefined;
+    let urgency: Urgency = c.event.urgency;
+    const ms = options.timeoutMs ?? DEFAULTS.triageTimeoutMs;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 10_000);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error(`timed out after ${ms} ms`));
+      }, ms);
+    });
     try {
-      const decision = await options.triage(Object.freeze({ ...c.event }), { signal: controller.signal });
-      action = decision.action === "ignore" ? "ignore" : "deliver";
-      urgency = decision.urgency;
+      const decision = await Promise.race([
+        options.triage(Object.freeze(classifying(c.event)), { signal: controller.signal }),
+        timeout,
+      ]);
+      if (decision.action === "ignore") action = "ignore";
+      else if (decision.action === "deliver" && decision.urgency === "high") urgency = "high";
     } catch {
       errors++;
     } finally {
@@ -75,11 +86,11 @@ export async function runTriageEval(options: TriageEvalOptions): Promise<TriageR
     else tn++;
     if (c.label.worth && c.label.urgency && action === "deliver") {
       urgencyLabelled++;
-      if ((urgency ?? "normal") === c.label.urgency) urgencySame++;
+      if (urgency === c.label.urgency) urgencySame++;
     }
   }
   const after = options.spent?.();
-  const ratio = (a: number, b: number) => (b === 0 ? 1 : Math.round((a / b) * 1000) / 1000);
+  const ratio = (a: number, b: number) => (b === 0 ? null : Math.round((a / b) * 1000) / 1000);
   return {
     split: options.split,
     cases: cases.length,
@@ -93,6 +104,19 @@ export async function runTriageEval(options: TriageEvalOptions): Promise<TriageR
     costPerEvent: before === undefined || after === undefined ? null : (after - before) / cases.length,
     errors,
     missed,
+  };
+}
+
+/** The event as triage sees it in the inbox: mid-classification, with no earlier verdict on it. */
+export function classifying(event: InboxEvent): InboxEvent {
+  return {
+    ...event,
+    status: "classifying",
+    reason: null,
+    rule: null,
+    batchId: null,
+    duplicates: 0,
+    notBefore: null,
   };
 }
 

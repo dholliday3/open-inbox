@@ -9,7 +9,7 @@ describe.skipIf(!databaseUrl)("load bench", () => {
       connectionString: databaseUrl as string,
       rate: 40,
       seconds: 2,
-      routes: 5,
+      routes: 80,
       batch: { settleMs: 200, maxWaitMs: 2_000, maxEvents: 50 },
     });
     expect(result.refused).toBe(0);
@@ -17,6 +17,7 @@ describe.skipIf(!databaseUrl)("load bench", () => {
     expect(result.delivered).toBe(result.accepted);
     expect(result.lost).toBe(0);
     expect(result.deliveredTwice).toBe(0);
-    expect(result.lagMs.p95).toBeLessThan(2_000);
+    expect(result.earlyBatches).toBe(0);
+    expect(result.lagMs.p95).toBeLessThan(200);
   });
 });

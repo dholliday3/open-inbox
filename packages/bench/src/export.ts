@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { InboxEvent } from "@open-inbox/core";
 import { checkSchemaName } from "@open-inbox/postgres";
 import pg from "pg";
+import { classifying } from "./triage.js";
 
 export interface ExportOptions {
   connectionString: string;
@@ -24,6 +25,8 @@ export interface UnlabelledCase {
 
 /**
  * Reads the events that reached triage from a ledger, as stored (after the `redact` hook), for labelling.
+ * The earlier verdict is removed (status, reason, batch, urgency back to normal), so neither the labeller
+ * nor the triage under test sees it; an urgency a rule set is lost with it.
  * Each event lands in the same split every time: one in five, by a hash of its id, is held out as `test`.
  */
 export async function exportCases(options: ExportOptions): Promise<UnlabelledCase[]> {
@@ -31,7 +34,7 @@ export async function exportCases(options: ExportOptions): Promise<UnlabelledCas
   const db = new pg.Pool({ connectionString: options.connectionString, max: 1 });
   try {
     const { rows } = await db.query<Row>(
-      `select id, tenant, source, source_event_id, type, subject, actor, trust, urgency, occurred_at, received_at,
+      `select id, tenant, source, source_event_id, type, subject, actor, trust, occurred_at, received_at,
               payload, route_key, subject_version, status, reason, rule, batch_id, duplicates, attempts, not_before
          from "${schema}".events
         where tenant = $1 and (reason like 'triage:%' or reason = 'triage_unsure')
@@ -43,7 +46,7 @@ export async function exportCases(options: ExportOptions): Promise<UnlabelledCas
     return rows.map((r) => ({
       id: r.id,
       split: splitOf(r.id),
-      event: {
+      event: classifying({
         id: r.id,
         tenant: r.tenant,
         source: r.source,
@@ -52,7 +55,7 @@ export async function exportCases(options: ExportOptions): Promise<UnlabelledCas
         subject: r.subject,
         actor: r.actor,
         trust: r.trust,
-        urgency: r.urgency,
+        urgency: "normal",
         occurredAt: r.occurred_at,
         receivedAt: r.received_at,
         payload: r.payload,
@@ -65,7 +68,7 @@ export async function exportCases(options: ExportOptions): Promise<UnlabelledCas
         duplicates: r.duplicates,
         attempts: r.attempts,
         notBefore: r.not_before,
-      },
+      }),
       label: { worth: null, urgency: null },
     }));
   } finally {
@@ -86,7 +89,6 @@ interface Row {
   subject: string | null;
   actor: InboxEvent["actor"];
   trust: InboxEvent["trust"];
-  urgency: InboxEvent["urgency"];
   occurred_at: Date;
   received_at: Date;
   payload: InboxEvent["payload"];

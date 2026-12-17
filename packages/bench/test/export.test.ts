@@ -30,6 +30,7 @@ describe.skipIf(!databaseUrl)("ledger export for labelling", () => {
     await insert("by-rule", "acme", "ignored", "rule:bots", "2026-12-05T00:00:00Z");
     await insert("old", "acme", "delivered", "triage:x", "2026-11-01T00:00:00Z");
     await insert("other-tenant", "globex", "delivered", "triage:x", "2026-12-06T00:00:00Z");
+    await pool.query(`update "${schema}".events set urgency = 'high' where id = 'ignored'`);
   });
 
   afterAll(async () => {
@@ -46,6 +47,7 @@ describe.skipIf(!databaseUrl)("ledger export for labelling", () => {
     });
     expect(cases.map((c) => c.id)).toEqual(["unsure", "ignored", "delivered"]);
     expect(cases.every((c) => c.label.worth === null)).toBe(true);
+    expect(cases[1]?.event).toMatchObject({ status: "classifying", reason: null, urgency: "normal" });
     const again = await exportCases({ connectionString: databaseUrl as string, schema, tenant: "acme" });
     expect(again.find((c) => c.id === "delivered")?.split).toBe(
       cases.find((c) => c.id === "delivered")?.split,
@@ -57,7 +59,10 @@ describe.skipIf(!databaseUrl)("ledger export for labelling", () => {
     const report = await runTriageEval({
       cases: loadCases(file),
       split: "dev",
-      triage: async (event) => ({ action: event.payload.n === 1 ? "deliver" : "ignore", reason: "all" }),
+      triage: async (event) => ({
+        action: event.reason === null ? "deliver" : "ignore",
+        reason: "no old verdict",
+      }),
     });
     expect(report).toMatchObject({ cases: 3, truePositives: 2, falsePositives: 1, recall: 1 });
   });

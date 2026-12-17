@@ -71,6 +71,38 @@ describe("triage eval", () => {
     });
   });
 
+  it("never shows triage an earlier verdict, and counts a triage that hangs as deliver", async () => {
+    const seen: InboxEvent[] = [];
+    const old = {
+      ...event("issue.label"),
+      status: "ignored",
+      reason: "triage:noise",
+      batchId: "b1",
+    } as const;
+    const report = await runTriageEval({
+      cases: [
+        { id: "old", split: "dev", event: old, label: { worth: false } },
+        { id: "hang", split: "dev", event: event("issue.hang"), label: { worth: false } },
+      ],
+      split: "dev",
+      timeoutMs: 50,
+      triage: (e) => {
+        seen.push(e);
+        return e.type === "issue.hang"
+          ? new Promise(() => {})
+          : Promise.resolve({ action: "ignore", reason: "noise" });
+      },
+    });
+    expect(seen[0]).toMatchObject({ status: "classifying", reason: null, batchId: null });
+    expect(report).toMatchObject({
+      errors: 1,
+      falsePositives: 1,
+      trueNegatives: 1,
+      precision: 0,
+      recall: null,
+    });
+  });
+
   it("refuses a split with no cases", async () => {
     await expect(
       runTriageEval({ cases: cases.filter((c) => c.split === "dev"), split: "test", triage }),
