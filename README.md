@@ -16,6 +16,7 @@ It follows Anthropic's [Building always-on agents](https://claude.com/resources/
 - [docs/configuration.md](docs/configuration.md): every option, hook and extension point.
 - [docs/evaluation.md](docs/evaluation.md): exactly-once tests, scenarios, load tests and the triage eval.
 - [docs/defaults.md](docs/defaults.md): where each default comes from, and the load test results.
+- [docs/dwight.md](docs/dwight.md): steps to wire it into Dwight and check it in #dwight-lab.
 - [docs/context.md](docs/context.md): facts about eve, Dwight, the sources and DBOS, and the decisions behind the design.
 - [AGENTS.md](AGENTS.md): guiding principles and rules for anyone, person or agent, working on it.
 
