@@ -29,32 +29,30 @@
 
 ## 3. Scenarios
 
-A YAML timeline drives L3 and L4:
+A YAML timeline drives L3 and L4. The runner is `testing/scenarios`; the library is `testing/scenarios/scenarios/*.yaml`.
 
 ```yaml
-id: linear-burst-one-batch
+id: crash-mid-delivery
 sources: [linear]
-rules:
-  - { name: bugs, match: { type: linear.issue.updated }, then: deliver }
 timeline:
-  - at: 0s
-    webhook: { source: linear, fixture: issue-updated, delivery: d1, issue: ENG-1 }
-  - at: 1s
-    webhook: { source: linear, fixture: issue-updated, delivery: d2, issue: ENG-1 }
-  - at: 1s
-    webhook: { source: linear, fixture: issue-updated, delivery: d2, issue: ENG-1 }   # a retry
-  - at: 1s
-    webhook: { source: linear, fixture: issue-updated, delivery: d3, issue: ENG-2 }
-  - at: 2s
-    crash: drain
+  - { at: 0s, crash: drain }
+  - { at: 0s, webhook: { source: linear, fixture: issue-created, id: c1, issue: ENG-1 } }
+  - { at: 1s, webhook: { source: linear, fixture: issue-updated, id: u1, issue: ENG-1 } }
+  - { at: 1s, webhook: { source: linear, fixture: issue-updated, id: u1, issue: ENG-1 } }   # a retry
 expect:
   deliveries:
-    - { route: "linear:issue:ENG-1", events: [d1, d2], times: 1 }
-    - { route: "linear:issue:ENG-2", events: [d3], times: 1 }
-  ledger: { d2: { duplicates: 1 } }
+    - { route: "linear:issue:ENG-1", events: [c1, u1], times: 1 }
+  ledger: { u1: { duplicates: 1, status: delivered } }
 ```
 
-**The starting library,** about 25 scenarios:
+- **`id`** labels an event; the same `id` again is a provider retry of it. `issue: ENG-1` is the route `linear:issue:ENG-1`.
+- **Webhook flags:** `forge`, `stale`, `unsigned`, `replay`, `bot`, `tenant`, `unknownSource`, and per source `event` (PostHog) or `from`, `thread`, `spoof` (email).
+- **Other steps:** `crash: drain` (the drain dies after the agent got the batch), `runtime: down|up`, `strand: <route>`, and for the outbox `send` and `decide`.
+- **`expect`:** `deliveries` (every turn must match one), `refused` (label to refusal code), `ledger` (label to field values), `sessions`, `outbox` and `sent`.
+- **Failures name what broke,** for example `deliveries[0]: expected linear:issue:ENG-1 to get [c1, u1] 1 time(s), got 0`, or `refused.l: expected bad_signature, got stale_timestamp (event l)`.
+- **`eve: true`** also runs the scenario through `eve eval` against the example agent (L4). Only Linear scenarios that need nothing but signed webhooks qualify; the eval says which part of a scenario it can't run.
+
+**The starting library,** 27 scenarios:
 - each Connie R9 test;
 - each refusal;
 - each source pack;

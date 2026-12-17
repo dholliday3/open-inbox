@@ -1,0 +1,10 @@
+id: refuse-missing-signature
+description: A request with no signature header is refused for every source.
+sources: [linear, posthog, resend-inbound]
+timeline:
+  - { webhook: { source: linear, fixture: issue-created, id: l, unsigned: true } }
+  - { webhook: { source: posthog, fixture: event, id: p, unsigned: true } }
+  - { webhook: { source: resend-inbound, fixture: email, id: r, unsigned: true } }
+expect:
+  refused: { l: bad_signature, p: bad_signature, r: bad_signature }
+  deliveries: []

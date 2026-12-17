@@ -1,0 +1,14 @@
+id: outbox-quiet-hours
+description: A message sent at 1am in Los Angeles waits for quiet hours to end at 7am.
+sources: [linear]
+outbox:
+  destinations: [slack]
+  quietHours: [{ timeZone: America/Los_Angeles, start: 22, end: 7 }]
+until: 7h
+timeline:
+  - { at: 0s, send: { id: note, destination: slack, recipient: C-lab, body: "Overnight summary." } }
+expect:
+  outbox:
+    note: { status: sent }
+  sent:
+    - { recipient: C-lab, messages: [note] }

@@ -11,7 +11,14 @@ export default defineChannel({
       return Response.json({
         route: seen.route,
         batches: seen.batches.map((b) => ({ id: b.id, status: b.status, sessionId: b.sessionId })),
-        events: seen.events.map((e) => ({ type: e.type, status: e.status, trust: e.trust })),
+        events: seen.events.map((e) => ({
+          sourceEventId: e.sourceEventId,
+          batchId: e.batchId,
+          type: e.type,
+          status: e.status,
+          trust: e.trust,
+          duplicates: e.duplicates,
+        })),
         sentToLab,
       });
     }),

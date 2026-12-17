@@ -1,0 +1,18 @@
+id: rules-quiet-by-default
+description: With no rule matched, an event is kept, not delivered. A drop rule drops; a deliver rule delivers.
+sources: [linear, posthog]
+defaultAction: keep
+rules:
+  - { name: urgent-issues, match: { type: linear.issue.created, payload.data.priority: 1 }, then: deliver }
+  - { name: no-pageviews, match: { type: posthog.$pageview }, then: drop }
+timeline:
+  - { at: 0s, webhook: { source: linear, fixture: issue-created, id: urgent, issue: ENG-1, priority: 1 } }
+  - { at: 0s, webhook: { source: linear, fixture: issue-created, id: low, issue: ENG-2, priority: 4 } }
+  - { at: 0s, webhook: { source: posthog, fixture: event, id: pv, event: $pageview } }
+expect:
+  deliveries:
+    - { route: "linear:issue:ENG-1", events: [urgent] }
+  ledger:
+    urgent: { status: delivered, rule: urgent-issues }
+    low: { status: kept }
+    pv: { status: dropped, rule: no-pageviews }

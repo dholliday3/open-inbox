@@ -58,7 +58,7 @@ describe.skipIf(!databaseUrl)("postgres engine", () => {
     const child = spawn(
       process.execPath,
       [
-        "--conditions=source",
+        "--conditions=open-inbox-source",
         fileURLToPath(new URL("./drain-child.ts", import.meta.url)),
         databaseUrl as string,
         schema,

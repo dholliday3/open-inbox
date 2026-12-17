@@ -1,0 +1,22 @@
+{
+  "name": "@open-inbox/scenarios",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": {
+      "open-inbox-source": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@open-inbox/core": "workspace:*",
+    "@open-inbox/eve": "workspace:*",
+    "@open-inbox/fakes": "workspace:*",
+    "@open-inbox/outbox": "workspace:*",
+    "@open-inbox/sources": "workspace:*",
+    "eve": "1.16.0",
+    "yaml": "2.9.1"
+  }
+}

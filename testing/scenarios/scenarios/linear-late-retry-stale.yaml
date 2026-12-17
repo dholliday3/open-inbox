@@ -1,0 +1,12 @@
+id: linear-late-retry-stale
+description: An update older than the issue's last delivered version is marked stale, not delivered.
+sources: [linear]
+eve: true
+timeline:
+  - { at: 0s, webhook: { source: linear, fixture: issue-updated, id: newer, issue: ENG-1, version: 20 } }
+  - { at: 10s, webhook: { source: linear, fixture: issue-updated, id: older, issue: ENG-1, version: 10 } }
+expect:
+  deliveries:
+    - { route: "linear:issue:ENG-1", events: [newer] }
+  ledger:
+    older: { status: stale }

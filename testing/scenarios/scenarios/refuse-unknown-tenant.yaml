@@ -1,0 +1,10 @@
+id: refuse-unknown-tenant
+description: With tenancy on, a request that names no known tenant is refused.
+sources: [linear]
+tenants: [acme, globex]
+timeline:
+  - { webhook: { source: linear, fixture: issue-created, id: none } }
+  - { webhook: { source: linear, fixture: issue-created, id: other, tenant: initech } }
+expect:
+  refused: { none: tenant_mismatch, other: tenant_mismatch }
+  deliveries: []

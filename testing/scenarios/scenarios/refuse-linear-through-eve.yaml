@@ -1,0 +1,10 @@
+id: refuse-linear-through-eve
+description: Through the real eve channel, a forged and a stale Linear request are refused and never start a turn.
+sources: [linear]
+eve: true
+timeline:
+  - { webhook: { source: linear, fixture: issue-created, id: forged, issue: ENG-9, forge: true } }
+  - { webhook: { source: linear, fixture: issue-created, id: old, issue: ENG-9, stale: true } }
+expect:
+  refused: { forged: bad_signature, old: stale_timestamp }
+  deliveries: []

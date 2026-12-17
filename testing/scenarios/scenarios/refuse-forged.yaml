@@ -1,0 +1,10 @@
+id: refuse-forged
+description: A request signed with the wrong secret is refused for every source and never reaches the ledger.
+sources: [linear, posthog, resend-inbound]
+timeline:
+  - { webhook: { source: linear, fixture: issue-created, id: l, forge: true } }
+  - { webhook: { source: posthog, fixture: event, id: p, forge: true } }
+  - { webhook: { source: resend-inbound, fixture: email, id: r, forge: true } }
+expect:
+  refused: { l: bad_signature, p: bad_signature, r: bad_signature }
+  deliveries: []

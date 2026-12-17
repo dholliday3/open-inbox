@@ -194,7 +194,7 @@ Each milestone lands as one pull request with its tests. "Done when" items are n
 Read eve's installed docs first: `node_modules/eve/docs/channels/custom.mdx`, `.../concepts`, `.../schedules.mdx` and `.../patterns/durable-cross-channel-notifications.md`.
 
 *Done when:*
-- The scenario library passes through `eve eval`. (Moved to M1e: the scenario runner isn't built yet. M5's `eve eval` suite runs a Linear issue and comment through a real eve dev server.)
+- The scenario library passes through `eve eval`. (Done in M1e: scenarios marked `eve: true` run through a real eve dev server.)
 - A second event on a route continues the same session.
 - A stranded session is replaced once.
 

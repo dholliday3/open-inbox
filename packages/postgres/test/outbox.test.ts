@@ -89,7 +89,7 @@ describe.skipIf(!databaseUrl)("postgres outbox end to end", () => {
     const child = spawn(
       process.execPath,
       [
-        "--conditions=source",
+        "--conditions=open-inbox-source",
         fileURLToPath(new URL("./outbox-child.ts", import.meta.url)),
         databaseUrl as string,
         schema,

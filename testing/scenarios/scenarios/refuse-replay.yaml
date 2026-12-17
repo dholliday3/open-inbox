@@ -1,0 +1,16 @@
+id: refuse-replay
+description: The exact bytes of a delivered request, sent again inside the window, are a duplicate; sent again later, they're refused as stale.
+sources: [linear, resend-inbound]
+timeline:
+  - { at: 0s, webhook: { source: linear, fixture: issue-created, id: l, issue: ENG-1 } }
+  - { at: 0s, webhook: { source: resend-inbound, fixture: email, id: r } }
+  - { at: 10s, webhook: { source: linear, fixture: issue-created, id: l, replay: true } }
+  - { at: 1h, webhook: { source: linear, fixture: issue-created, id: l, replay: true } }
+  - { at: 1h, webhook: { source: resend-inbound, fixture: email, id: r, replay: true } }
+expect:
+  refused: { l: stale_timestamp, r: stale_timestamp }
+  deliveries:
+    - { route: "linear:issue:ENG-1", events: [l] }
+    - { route: "email:thread:r", events: [r] }
+  ledger:
+    l: { duplicates: 1 }

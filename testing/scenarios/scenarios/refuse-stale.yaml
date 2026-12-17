@@ -1,0 +1,9 @@
+id: refuse-stale
+description: A correctly signed request whose timestamp is an hour old is refused where the source signs a timestamp.
+sources: [linear, resend-inbound]
+timeline:
+  - { webhook: { source: linear, fixture: issue-created, id: l, stale: true } }
+  - { webhook: { source: resend-inbound, fixture: email, id: r, stale: true } }
+expect:
+  refused: { l: stale_timestamp, r: stale_timestamp }
+  deliveries: []
