@@ -9,6 +9,7 @@ import {
   type EventPatch,
   type EventQuery,
   type EventStatus,
+  FINAL_STATUSES,
   type InboxEvent,
   type JsonObject,
   type LockResult,
@@ -481,13 +482,36 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
       );
     },
 
-    async activeRoutes(limit) {
+    async recordDelivery(tenant, routeKey, delivery) {
+      await query(
+        `insert into ${s}.routes (tenant, route_key, destination, session_id, last_delivered_at, paused)
+         values ($1, $2, $3::jsonb, $4, $5, false)
+         on conflict (tenant, route_key) do update set
+           destination = case when $6 then excluded.destination else ${s}.routes.destination end,
+           session_id = excluded.session_id, last_delivered_at = excluded.last_delivered_at`,
+        [
+          tenant,
+          routeKey,
+          delivery.destination === undefined ? null : json(delivery.destination),
+          delivery.sessionId,
+          delivery.deliveredAt,
+          delivery.destination !== undefined,
+        ],
+      );
+    },
+
+    async activeRoutes(now, limit) {
       const { rows } = await query<{ tenant: string; route_key: string }>(
-        `select tenant, route_key from ${s}.events where status = 'pending' and route_key is not null
-         union
-         select tenant, route_key from ${s}.batches where status in ('delivering', 'failed')
-         limit $1`,
-        [limit],
+        `select tenant, route_key from (
+           select tenant, route_key, coalesce(not_before, received_at) as at from ${s}.events
+           where status = 'pending' and route_key is not null
+           union all
+           select tenant, route_key, case when status = 'delivering' then least(created_at, $1)
+             else coalesce(next_attempt_at, 'epoch'::timestamptz) end as at
+           from ${s}.batches where status in ('delivering', 'failed')
+         ) due where at <= $1
+         group by tenant, route_key order by min(at), tenant, route_key limit $2`,
+        [now, limit],
       );
       return rows.map((row): RouteRef => ({ tenant: row.tenant, routeKey: row.route_key }));
     },
@@ -556,8 +580,8 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
       const result = await query(
         `update ${s}.events
          set status = 'received', batch_id = null, rule = null, reason = null, not_before = null, attempts = 0
-         where tenant = $1 and id = any($2::text[])`,
-        [tenant, ids],
+         where tenant = $1 and id = any($2::text[]) and status = any($3::text[])`,
+        [tenant, ids, FINAL_STATUSES],
       );
       return result.rowCount ?? 0;
     },

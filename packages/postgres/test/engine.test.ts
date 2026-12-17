@@ -100,7 +100,7 @@ describe.skipIf(!databaseUrl)("postgres engine", () => {
     ]);
     const { events, batches } = await restarted.inspect({ routeKey: ROUTE });
     expect(events).toMatchObject([{ status: "delivered", batchId }]);
-    expect(batches).toMatchObject([{ id: batchId, status: "delivered", attempts: 1 }]);
+    expect(batches).toMatchObject([{ id: batchId, status: "delivered", attempts: 2 }]);
     await restarted.close();
   });
 

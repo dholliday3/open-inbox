@@ -202,7 +202,7 @@ export function memoryStorage(): Storage {
       for (const b of batches.values()) {
         const at =
           b.status === "delivering"
-            ? b.createdAt.getTime()
+            ? Math.min(b.createdAt.getTime(), now.getTime())
             : b.status === "failed"
               ? (b.nextAttemptAt?.getTime() ?? 0)
               : Number.POSITIVE_INFINITY;

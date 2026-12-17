@@ -300,11 +300,11 @@ export function storageConformance(
     it("settleBatch records the outcome on the batch and on the events still in it", async () => {
       const s = await makeStorage();
       const a = sampleEvent({ routeKey: "r", status: "pending" });
-      const replayed = sampleEvent({ routeKey: "r", status: "pending" });
-      await insert(s, a, replayed);
-      const batch = sampleBatch({ eventIds: [a.id, replayed.id] });
+      const kept = sampleEvent({ routeKey: "r", status: "kept" });
+      await insert(s, a, kept);
+      const batch = sampleBatch({ eventIds: [a.id, kept.id] });
       await s.createBatch(batch);
-      await s.resetEvents("a", [replayed.id]);
+      expect(await s.resetEvents("a", [a.id])).toBe(0);
 
       const failed = outcome(batch, {
         status: "failed",
@@ -314,10 +314,7 @@ export function storageConformance(
       });
       await s.settleBatch("a", batch.id, failed);
       expect(await s.openBatch("a", "r")).toEqual({ ...batch, ...failed });
-      expect((await s.getEvents("a", [a.id, replayed.id])).map((e) => e.status)).toEqual([
-        "failed",
-        "received",
-      ]);
+      expect((await s.getEvents("a", [a.id, kept.id])).map((e) => e.status)).toEqual(["failed", "kept"]);
 
       const delivered = outcome(batch, {
         status: "delivered",
@@ -357,32 +354,35 @@ export function storageConformance(
       expect(ids(await s.pendingEvents("a", "r"))).toEqual([tieEarlier.id, tieLater.id, second.id]);
     });
 
-    it("finds routes with pending events or an open batch, for the sweep", async () => {
+    it("finds routes with work due, most overdue first, for the sweep", async () => {
       const s = await makeStorage();
       await insert(
         s,
-        sampleEvent({ routeKey: "pending", status: "pending" }),
-        sampleEvent({ routeKey: "pending", status: "pending" }),
-        sampleEvent({ tenant: "b", routeKey: "pending", status: "pending" }),
-        sampleEvent({ routeKey: "kept", status: "kept" }),
-        sampleEvent({ routeKey: "received", status: "received" }),
+        sampleEvent({ routeKey: "pending", status: "pending", receivedAt: at(300) }),
+        sampleEvent({ routeKey: "pending", status: "pending", receivedAt: at(100) }),
+        sampleEvent({ tenant: "b", routeKey: "pending", status: "pending", receivedAt: at(400) }),
+        sampleEvent({ routeKey: "held", status: "pending", receivedAt: at(1), notBefore: at(5_000) }),
+        sampleEvent({ routeKey: "kept", status: "kept", receivedAt: at(1) }),
+        sampleEvent({ routeKey: "received", status: "received", receivedAt: at(1) }),
       );
-      await s.createBatch(sampleBatch({ routeKey: "open" }));
-      const failed = sampleBatch({ routeKey: "failed" });
+      await s.createBatch(sampleBatch({ routeKey: "open", createdAt: at(200) }));
+      const failed = sampleBatch({ routeKey: "failed", createdAt: at(1) });
       await s.createBatch(failed);
-      await s.settleBatch("a", failed.id, outcome(failed, { status: "failed", nextAttemptAt: at(1e9) }));
-      const done = sampleBatch({ routeKey: "done" });
+      await s.settleBatch("a", failed.id, outcome(failed, { status: "failed", nextAttemptAt: at(6_000) }));
+      const done = sampleBatch({ routeKey: "done", createdAt: at(1) });
       await s.createBatch(done);
       await s.settleBatch("a", done.id, outcome(done, { status: "delivered", deliveredAt: at(1) }));
 
       const key = (r: { tenant: string; routeKey: string }) => `${r.tenant}/${r.routeKey}`;
-      expect((await s.activeRoutes(10)).map(key).sort()).toEqual([
-        "a/failed",
-        "a/open",
+      expect((await s.activeRoutes(at(1_000), 10)).map(key)).toEqual(["a/pending", "a/open", "b/pending"]);
+      expect((await s.activeRoutes(at(6_000), 10)).map(key)).toEqual([
         "a/pending",
+        "a/open",
         "b/pending",
+        "a/held",
+        "a/failed",
       ]);
-      expect(await s.activeRoutes(2)).toHaveLength(2);
+      expect((await s.activeRoutes(at(6_000), 2)).map(key)).toEqual(["a/pending", "a/open"]);
     });
 
     it("counts events waiting to be classified, across tenants", async () => {
@@ -469,6 +469,25 @@ export function storageConformance(
       expect(await s.getRoute("a", "r")).toEqual(latest);
     });
 
+    it("records a delivery without unpausing the route or dropping its destination", async () => {
+      const s = await makeStorage();
+      await s.recordDelivery("a", "new", { sessionId: "s-1", deliveredAt: at(1) });
+      expect(await s.getRoute("a", "new")).toEqual(
+        sampleRoute({ routeKey: "new", destination: null, sessionId: "s-1", lastDeliveredAt: at(1) }),
+      );
+      await s.saveRoute(sampleRoute({ paused: true }));
+      await s.recordDelivery("a", "r", { sessionId: "s-2", deliveredAt: at(2) });
+      expect(await s.getRoute("a", "r")).toEqual(
+        sampleRoute({ paused: true, sessionId: "s-2", lastDeliveredAt: at(2) }),
+      );
+      await s.recordDelivery("a", "r", {
+        sessionId: "s-3",
+        destination: { channelId: "C2" },
+        deliveredAt: at(3),
+      });
+      expect((await s.getRoute("a", "r"))?.destination).toEqual({ channelId: "C2" });
+    });
+
     it("resets events for replay: received again, with batch, rule, reason, hold and attempts cleared", async () => {
       const s = await makeStorage();
       const e = sampleEvent({
@@ -481,7 +500,10 @@ export function storageConformance(
         routeKey: "r",
       });
       await insert(s, e);
-      expect(await s.resetEvents("a", [e.id, "missing"])).toBe(1);
+      const live = sampleEvent({ status: "classifying" });
+      await insert(s, live);
+      expect(await s.resetEvents("a", [e.id, live.id, "missing"])).toBe(1);
+      expect((await s.getEvents("a", [live.id]))[0]?.status).toBe("classifying");
       expect(await s.getEvents("a", [e.id])).toEqual([
         { ...e, status: "received", batchId: null, rule: null, reason: null, notBefore: null, attempts: 0 },
       ]);

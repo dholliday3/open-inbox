@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { incoming, ManualClock, request, testPack } from "../../../testing/conformance/src/helpers.js";
 import {
   callbackRuntime,
   type DeliveryInput,
@@ -8,7 +9,6 @@ import {
   PermanentDeliveryError,
   Refusal,
 } from "../src/index.js";
-import { incoming, ManualClock, request, testPack } from "./helpers.js";
 
 function make(
   extra: Partial<InboxOptions> & { onDeliver?: (input: DeliveryInput) => Promise<void> | void } = {},
