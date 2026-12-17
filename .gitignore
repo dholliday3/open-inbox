@@ -6,3 +6,6 @@ coverage/
 !.env.example
 .DS_Store
 *.log
+*.tsbuildinfo
+.eve/
+.output/
