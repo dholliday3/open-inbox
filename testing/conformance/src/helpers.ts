@@ -1,11 +1,15 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { type Clock, type Inbox, type IncomingEvent, Refusal, type SourcePack } from "../src/index.js";
+import { type Clock, type Inbox, type IncomingEvent, Refusal, type SourcePack } from "@open-inbox/core";
 
 /** A clock that only moves when the test says so, firing timers in order. */
 export class ManualClock implements Clock {
   private timers: Array<{ at: number; fn: () => void; id: number }> = [];
   private next = 0;
-  constructor(private time = Date.parse("2026-12-17T09:00:00Z")) {}
+  private time: number;
+
+  constructor(time = Date.parse("2026-12-17T09:00:00Z")) {
+    this.time = time;
+  }
 
   now(): Date {
     return new Date(this.time);
