@@ -1,0 +1,292 @@
+import { createHmac } from "node:crypto";
+import { OpenInboxError, Refusal } from "@open-inbox/core";
+import { describe, expect, it } from "vitest";
+import {
+  type Dispatcher,
+  type DispatchInput,
+  memoryOutboxStorage,
+  type OutboxOptions,
+  openOutbox,
+  quietUntil,
+  slackDispatcher,
+  webhookDispatcher,
+} from "../src/index.js";
+import { HOUR, ManualClock, MINUTE, recorder } from "./helpers.js";
+
+function setup(extra: Partial<OutboxOptions> = {}, clock = new ManualClock()) {
+  const slack = recorder("slack");
+  const email = recorder("email");
+  const outbox = openOutbox({
+    storage: memoryOutboxStorage(),
+    destinations: { slack: slack.dispatcher, email: email.dispatcher },
+    approve: async () => "pending",
+    clock,
+    ...extra,
+  });
+  return { clock, slack, email, outbox };
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+describe("outbox safety", () => {
+  it("aborts a send that hangs past sendTimeoutMs and retries it once, with one delivery", async () => {
+    const clock = new ManualClock();
+    const calls: DispatchInput[] = [];
+    let delivered = 0;
+    const hangsOnce: Dispatcher = {
+      kind: "slack",
+      send(input) {
+        calls.push(input);
+        if (calls.length > 1) {
+          delivered += 1;
+          return Promise.resolve({ providerMessageId: "p-2" });
+        }
+        return new Promise((_, reject) =>
+          input.signal.addEventListener("abort", () => reject(input.signal.reason)),
+        );
+      },
+    };
+    const { outbox } = setup(
+      { destinations: { slack: hangsOnce }, approve: undefined, sendTimeoutMs: 10_000 },
+      clock,
+    );
+    await outbox.send({ destination: "slack", recipient: "C1", body: "x", idempotencyKey: "t1" });
+    const first = outbox.dispatch();
+    await tick();
+    clock.advance(10_000);
+    await first;
+    expect(calls[0]?.signal.aborted).toBe(true);
+    expect((await outbox.inspect()).messages[0]).toMatchObject({ status: "failed", attempts: 1 });
+    clock.advance(MINUTE);
+    await outbox.sweep();
+    expect(delivered).toBe(1);
+    expect((await outbox.inspect()).messages[0]).toMatchObject({ status: "sent", attempts: 2 });
+  });
+
+  it("refuses a sendTimeoutMs that isn't shorter than the lease", () => {
+    expect(() => setup({ leaseMs: 60_000, sendTimeoutMs: 60_000 })).toThrow(OpenInboxError);
+  });
+
+  it("holds a retry that lands in quiet hours until they end", async () => {
+    const clock = new ManualClock(Date.parse("2026-12-18T04:59:00Z")); // 20:59 in Los Angeles
+    let calls = 0;
+    const flaky: Dispatcher = {
+      kind: "slack",
+      async send() {
+        calls += 1;
+        if (calls === 1) throw new Error("socket hang up");
+        return { providerMessageId: "p" };
+      },
+    };
+    const { outbox } = setup(
+      {
+        destinations: { slack: flaky },
+        approve: undefined,
+        quietHours: [{ timeZone: "America/Los_Angeles", start: 21, end: 8 }],
+        retry: { attempts: 5, baseMs: 2 * MINUTE, maxMs: 2 * MINUTE },
+      },
+      clock,
+    );
+    await outbox.send({ destination: "slack", recipient: "C1", body: "x", idempotencyKey: "r1" });
+    await outbox.sweep();
+    clock.advance(5 * MINUTE);
+    await outbox.sweep();
+    expect(calls).toBe(1);
+    expect((await outbox.inspect()).messages[0]).toMatchObject({ status: "held", reason: "quiet_hours" });
+    expect((await outbox.inspect()).messages[0]?.notBefore?.toISOString()).toBe("2026-12-18T16:00:00.000Z");
+  });
+
+  it("refuses an idempotency key reused for different content", async () => {
+    const { outbox } = setup();
+    await outbox.send({ destination: "slack", recipient: "C1", body: "hi", idempotencyKey: "same" });
+    await expect(
+      outbox.send({ destination: "slack", recipient: "C1", body: "different", idempotencyKey: "same" }),
+    ).rejects.toThrow(Refusal);
+    await expect(
+      outbox.send({ destination: "slack", recipient: "C2", body: "hi", idempotencyKey: "same" }),
+    ).rejects.toThrow(Refusal);
+  });
+
+  it("sends once when the person answers while approve is still running", async () => {
+    let outbox: ReturnType<typeof setup>["outbox"] | undefined;
+    const made = setup({
+      approve: async (message) => {
+        await outbox?.decide({ id: message.id, answer: "yes", by: "daniel" });
+        return "pending";
+      },
+    });
+    outbox = made.outbox;
+    await outbox.send({
+      destination: "email",
+      recipient: "pro@example.com",
+      subject: "S",
+      body: "B",
+      idempotencyKey: "a1",
+    });
+    await outbox.sweep();
+    made.clock.advance(HOUR);
+    await outbox.sweep();
+    expect(made.email.calls).toHaveLength(1);
+    expect((await outbox.inspect()).messages[0]).toMatchObject({
+      status: "sent",
+      approval: "yes",
+      decidedBy: "daniel",
+    });
+  });
+
+  it("never merges approved emails into a digest", async () => {
+    const { outbox, email, clock } = setup({ approve: async () => "yes", startQuiet: false });
+    for (const n of [1, 2, 3]) {
+      await outbox.send({
+        destination: "email",
+        recipient: "pro@example.com",
+        subject: `S${n}`,
+        body: `approved ${n}`,
+        idempotencyKey: `e${n}`,
+      });
+      await outbox.dispatch();
+      clock.advance(MINUTE);
+    }
+    expect(email.calls.map((c) => c.message.body)).toEqual(["approved 1", "approved 2", "approved 3"]);
+    expect((await outbox.inspect()).messages.some((m) => m.kind === "digest")).toBe(false);
+  });
+
+  it("dead-letters a message whose approve check keeps throwing", async () => {
+    const { outbox, clock, email } = setup({
+      approve: async () => {
+        throw new Error("approval service down");
+      },
+      retry: { attempts: 3, baseMs: 1_000, maxMs: 1_000 },
+    });
+    await outbox.send({
+      destination: "email",
+      recipient: "p@example.com",
+      subject: "S",
+      body: "B",
+      idempotencyKey: "c1",
+    });
+    for (let i = 0; i < 5; i++) {
+      await outbox.sweep();
+      clock.advance(MINUTE);
+    }
+    expect(email.calls).toHaveLength(0);
+    expect((await outbox.inspect()).messages[0]).toMatchObject({
+      status: "dead",
+      reason: "check_failed",
+      attempts: 3,
+    });
+  });
+
+  it("paces one recipient per tenant, not across tenants", async () => {
+    const { outbox, slack } = setup({ tenancy: true, startQuiet: false });
+    for (const tenant of ["a", "b"]) {
+      await outbox.send({ tenant, destination: "slack", recipient: "C1", body: tenant, idempotencyKey: "p" });
+    }
+    await outbox.dispatch();
+    expect(slack.calls.map((c) => c.message.body).sort()).toEqual(["a", "b"]);
+  });
+});
+
+describe("quietUntil across daylight-saving changes", () => {
+  const la = (start: number, end: number) => ({ timeZone: "America/Los_Angeles", start, end });
+
+  it("ends at 3 AM when the clocks skip a 2 AM end", () => {
+    // 2027-03-14 01:30 PST; 2 AM doesn't happen that night.
+    expect(quietUntil(new Date("2027-03-14T09:30:00Z"), la(22, 2))?.toISOString()).toBe(
+      "2027-03-14T10:00:00.000Z",
+    );
+  });
+
+  it("ends at the first 1 AM when the clocks repeat it", () => {
+    // 2026-11-01 00:30 PDT; 1 AM happens at 08:00Z (PDT) and again at 09:00Z (PST).
+    expect(quietUntil(new Date("2026-11-01T07:30:00Z"), la(22, 1))?.toISOString()).toBe(
+      "2026-11-01T08:00:00.000Z",
+    );
+  });
+
+  it("ends the next morning before midnight and the same morning after it", () => {
+    expect(quietUntil(new Date("2026-12-18T07:00:00Z"), la(21, 8))?.toISOString()).toBe(
+      "2026-12-18T16:00:00.000Z",
+    );
+    expect(quietUntil(new Date("2026-12-18T11:00:00Z"), la(21, 8))?.toISOString()).toBe(
+      "2026-12-18T16:00:00.000Z",
+    );
+    expect(quietUntil(new Date("2026-12-18T17:00:00Z"), la(21, 8))).toBeNull();
+  });
+});
+
+function jsonFetch(answer: unknown, status = 200) {
+  const requests: Request[] = [];
+  const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+    requests.push(new Request(input, init));
+    return Response.json(answer, { status });
+  };
+  return { fetch, requests };
+}
+
+describe("slackDispatcher", () => {
+  const message = { recipient: "C1", body: "hi", meta: null } as never;
+  const input = (m = message) => ({ message: m, idempotencyKey: "k", signal: new AbortController().signal });
+
+  it("treats a permanent Slack error as permanent and a rate limit as retryable", async () => {
+    const gone = slackDispatcher({
+      token: "xoxb-1",
+      fetch: jsonFetch({ ok: false, error: "channel_not_found" }).fetch,
+    });
+    await expect(gone.send(input())).rejects.toMatchObject({ name: "PermanentDispatchError" });
+    const limited = slackDispatcher({
+      token: "xoxb-1",
+      fetch: jsonFetch({ ok: false, error: "ratelimited" }).fetch,
+    });
+    const error = await limited.send(input()).catch((e: Error) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).name).not.toBe("PermanentDispatchError");
+  });
+
+  it("refuses a token that can't go in a header, without echoing it", () => {
+    let thrown: unknown;
+    try {
+      slackDispatcher({ token: "xoxb-secret\nbad" });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(OpenInboxError);
+    expect(String((thrown as Error).message)).not.toContain("xoxb-secret");
+  });
+});
+
+describe("webhookDispatcher", () => {
+  it("signs with Standard Webhooks headers and keeps one id across retries", async () => {
+    const secret = Buffer.from("test-signing-key").toString("base64");
+    const { fetch, requests } = jsonFetch({});
+    const d = webhookDispatcher({
+      url: "https://example.com/hook",
+      secret: `whsec_${secret}`,
+      fetch,
+      now: () => new Date(0),
+    });
+    const message = {
+      id: "m1",
+      tenant: "default",
+      destination: "hook",
+      recipient: "r",
+      kind: "message",
+      subject: null,
+      body: "b",
+      meta: null,
+      urgency: "normal",
+      createdAt: new Date(0),
+    } as never;
+    const signal = new AbortController().signal;
+    await d.send({ message, idempotencyKey: "k1", signal });
+    await d.send({ message, idempotencyKey: "k1", signal });
+    const [a, b] = requests;
+    const id = a?.headers.get("webhook-id") ?? "";
+    expect(b?.headers.get("webhook-id")).toBe(id);
+    const body = (await a?.text()) ?? "";
+    const expected = createHmac("sha256", Buffer.from(secret, "base64"))
+      .update(`${id}.0.${body}`)
+      .digest("base64");
+    expect(a?.headers.get("webhook-signature")).toBe(`v1,${expected}`);
+  });
+});

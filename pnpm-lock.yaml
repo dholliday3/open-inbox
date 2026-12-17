@@ -23,6 +23,12 @@ importers:
 
   packages/core: {}
 
+  packages/outbox:
+    dependencies:
+      '@open-inbox/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/postgres:
     dependencies:
       '@open-inbox/core':
