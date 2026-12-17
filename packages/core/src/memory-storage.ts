@@ -8,11 +8,18 @@ import type {
   RouteRef,
   Storage,
 } from "./interfaces.js";
-import type { Batch, BatchStatus, EventStatus, InboxEvent, Route } from "./types.js";
+import {
+  type Batch,
+  type BatchStatus,
+  type EventStatus,
+  FINAL_STATUSES,
+  type InboxEvent,
+  type Route,
+} from "./types.js";
 
 const k = (...parts: string[]) => JSON.stringify(parts);
 
-function byTime(a: InboxEvent, b: InboxEvent): number {
+export function byTime(a: InboxEvent, b: InboxEvent): number {
   return a.occurredAt.getTime() - b.occurredAt.getTime() || a.receivedAt.getTime() - b.receivedAt.getTime();
 }
 
@@ -140,7 +147,8 @@ export function memoryStorage(): Storage {
       batches.set(batch.id, copy(batch));
       for (const id of batch.eventIds) {
         const event = eventIn(batch.tenant, id);
-        if (event) Object.assign(event, { status: "delivering", batchId: batch.id, notBefore: null });
+        if (event?.status === "pending")
+          Object.assign(event, { status: "delivering", batchId: batch.id, notBefore: null });
       }
     },
 
@@ -150,7 +158,7 @@ export function memoryStorage(): Storage {
       Object.assign(batch, copy(patch));
       for (const id of batch.eventIds) {
         const event = eventIn(tenant, id);
-        if (event) event.status = BATCH_TO_EVENT[patch.status];
+        if (event?.batchId === batchId) event.status = BATCH_TO_EVENT[patch.status];
       }
     },
 
@@ -163,17 +171,47 @@ export function memoryStorage(): Storage {
       routes.set(k(route.tenant, route.routeKey), copy(route));
     },
 
-    async activeRoutes(limit) {
-      const seen = new Map<string, RouteRef>();
+    async recordDelivery(tenant, routeKey, delivery) {
+      const key = k(tenant, routeKey);
+      const route = routes.get(key) ?? {
+        tenant,
+        routeKey,
+        destination: null,
+        sessionId: null,
+        lastDeliveredAt: null,
+        paused: false,
+      };
+      route.sessionId = delivery.sessionId;
+      if (delivery.destination !== undefined) route.destination = copy(delivery.destination);
+      route.lastDeliveredAt = new Date(delivery.deliveredAt);
+      routes.set(key, route);
+    },
+
+    async activeRoutes(now, limit) {
+      const due = new Map<string, RouteRef & { at: number }>();
+      const add = (tenant: string, routeKey: string, at: number) => {
+        const key = k(tenant, routeKey);
+        const seen = due.get(key);
+        if (!seen || at < seen.at) due.set(key, { tenant, routeKey, at });
+      };
       for (const e of events.values()) {
-        if (e.status === "pending" && e.routeKey !== null)
-          seen.set(k(e.tenant, e.routeKey), { tenant: e.tenant, routeKey: e.routeKey });
+        if (e.status !== "pending" || e.routeKey === null) continue;
+        const at = e.notBefore?.getTime() ?? e.receivedAt.getTime();
+        if (at <= now.getTime()) add(e.tenant, e.routeKey, at);
       }
       for (const b of batches.values()) {
-        if (b.status === "delivering" || b.status === "failed")
-          seen.set(k(b.tenant, b.routeKey), { tenant: b.tenant, routeKey: b.routeKey });
+        const at =
+          b.status === "delivering"
+            ? b.createdAt.getTime()
+            : b.status === "failed"
+              ? (b.nextAttemptAt?.getTime() ?? 0)
+              : Number.POSITIVE_INFINITY;
+        if (at <= now.getTime()) add(b.tenant, b.routeKey, at);
       }
-      return [...seen.values()].slice(0, limit);
+      return [...due.values()]
+        .sort((a, b) => a.at - b.at)
+        .slice(0, limit)
+        .map(({ tenant, routeKey }) => ({ tenant, routeKey }));
     },
 
     async unclassifiedCount(now) {
@@ -227,7 +265,7 @@ export function memoryStorage(): Storage {
       let count = 0;
       for (const id of ids) {
         const event = eventIn(tenant, id);
-        if (!event) continue;
+        if (!event || !FINAL_STATUSES.includes(event.status)) continue;
         Object.assign(event, {
           status: "received",
           batchId: null,

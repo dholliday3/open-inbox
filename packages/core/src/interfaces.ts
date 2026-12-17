@@ -21,7 +21,8 @@ export interface SourceRequest {
 
 export interface EnrichContext {
   now: Date;
-  signal?: AbortSignal;
+  /** Aborted when the enrich timeout passes. */
+  signal: AbortSignal;
 }
 
 /** What `enrich` may change. It may mark an event untrusted, never trusted. */
@@ -45,6 +46,8 @@ export interface SourcePack {
 
 export interface DeliveryInput {
   batch: Batch;
+  /** Aborted when the delivery timeout passes; the batch is then retried with the same id. */
+  signal: AbortSignal;
   /** In order: `occurredAt`, then `receivedAt`. */
   events: InboxEvent[];
   route: Route;
@@ -73,7 +76,10 @@ export interface TriageDecision {
 }
 
 /** A cheap check after the rules: is this worth a turn? Unsure must return `deliver`. */
-export type Triage = (event: InboxEvent, context: { signal?: AbortSignal }) => Promise<TriageDecision>;
+export type Triage = (
+  event: Readonly<InboxEvent>,
+  context: { signal: AbortSignal },
+) => Promise<TriageDecision>;
 
 export interface Clock {
   now(): Date;
@@ -170,20 +176,32 @@ export interface Storage {
   pendingEvents(tenant: string, routeKey: string): Promise<InboxEvent[]>;
   /** The route's batch that is `delivering` or `failed`, if any. There is at most one. */
   openBatch(tenant: string, routeKey: string): Promise<Batch | null>;
-  /** Saves the batch and moves its events from `pending` to `delivering`. */
+  /** Saves the batch and moves its events that are still `pending` to `delivering`. */
   createBatch(batch: Batch): Promise<void>;
-  /** Saves the batch's outcome and gives its events the same status. */
+  /** Saves the batch's outcome and gives the events still in this batch the same status. */
   settleBatch(tenant: string, batchId: string, patch: BatchPatch): Promise<void>;
   getRoute(tenant: string, routeKey: string): Promise<Route | null>;
   saveRoute(route: Route): Promise<void>;
-  /** Routes with pending events or an open batch, for the sweep. */
-  activeRoutes(limit: number): Promise<RouteRef[]>;
+  /** Records a delivery on the route, creating it if needed; leaves `paused` and other fields alone. */
+  recordDelivery(
+    tenant: string,
+    routeKey: string,
+    delivery: { sessionId: string | null; destination?: JsonObject | null; deliveredAt: Date },
+  ): Promise<void>;
+  /**
+   * Routes with work due at `now`: pending events past their hold, a `delivering` batch, or a `failed` batch
+   * whose retry is due. Most overdue first, so routes past `limit` aren't starved.
+   */
+  activeRoutes(now: Date, limit: number): Promise<RouteRef[]>;
   /** Events that are `received`, or `classifying` with an expired lease, for the sweep. */
   unclassifiedCount(now: Date): Promise<number>;
   /** When each batch since `since` was created, for one route or one source. */
   batchTimes(tenant: string, since: Date, by: { routeKey: string } | { source: string }): Promise<Date[]>;
   listEvents(query: EventQuery): Promise<InboxEvent[]>;
   listBatches(query: BatchQuery): Promise<Batch[]>;
-  /** For replay: back to `received`, with batch, rule, reason, hold and attempts cleared. Returns how many. */
+  /**
+   * For replay: events in a final status go back to `received`, with batch, rule, reason, hold and attempts
+   * cleared. Events still in flight are left alone. Returns how many were reset.
+   */
   resetEvents(tenant: string, ids: string[]): Promise<number>;
 }

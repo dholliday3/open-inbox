@@ -99,6 +99,7 @@ export interface Batch {
   sources: string[];
   urgency: Urgency;
   status: BatchStatus;
+  /** Delivery attempts started, counted before the runtime is called so a crash counts too. */
   attempts: number;
   createdAt: Date;
   nextAttemptAt: Date | null;

@@ -49,6 +49,9 @@ export interface InboxOptions {
   /** How long a classify claim lasts before the sweep may take it over. */
   leases?: { classifyMs?: number };
   triageTimeoutMs?: number;
+  enrichTimeoutMs?: number;
+  /** A delivery that takes longer is treated as failed and retried with the same batch id. */
+  deliveryTimeoutMs?: number;
   clock?: Clock;
   ids?: () => string;
   logger?: Logger;
@@ -75,7 +78,10 @@ export interface ResolvedOptions {
   redact: ((event: InboxEvent) => InboxEvent) | undefined;
   maxBodyBytes: number;
   leases: { classifyMs: number };
+  classifyBatch: number;
   triageTimeoutMs: number;
+  enrichTimeoutMs: number;
+  deliveryTimeoutMs: number;
   clock: Clock;
   ids: () => string;
   logger: Logger;
@@ -90,6 +96,31 @@ export const systemClock: Clock = {
     return () => clearTimeout(timer);
   },
 };
+
+const KNOWN = new Set([
+  "storage",
+  "sources",
+  "runtime",
+  "production",
+  "rules",
+  "defaultAction",
+  "triage",
+  "routeKey",
+  "batch",
+  "retry",
+  "spend",
+  "tenancy",
+  "redact",
+  "maxBodyBytes",
+  "leases",
+  "triageTimeoutMs",
+  "enrichTimeoutMs",
+  "deliveryTimeoutMs",
+  "clock",
+  "ids",
+  "logger",
+  "autoDrain",
+]);
 
 const silent: Logger = { info() {}, warn() {}, error() {} };
 
@@ -129,8 +160,15 @@ export function resolveOptions(input: InboxOptions): ResolvedOptions {
         bad.push(`sources[${i}]`);
         return;
       }
-      if (!isFn(p.verify) || !isFn(p.parse) || typeof p.signed !== "boolean") bad.push(`sources[${i}]`);
-      else if (sources.has(p.name)) bad.push(`sources[${i}].name`);
+      if (
+        !isFn(p.verify) ||
+        !isFn(p.parse) ||
+        typeof p.signed !== "boolean" ||
+        (p.routeKey !== undefined && !isFn(p.routeKey)) ||
+        (p.enrich !== undefined && !isFn(p.enrich))
+      ) {
+        bad.push(`sources[${i}]`);
+      } else if (sources.has(p.name)) bad.push(`sources[${i}].name`);
       else sources.set(p.name, pack as SourcePack);
     });
   }
@@ -193,23 +231,35 @@ export function resolveOptions(input: InboxOptions): ResolvedOptions {
   const leases = sub("leases", { classifyMs: positiveInt });
   check(o.maxBodyBytes === undefined || positiveInt(o.maxBodyBytes), "maxBodyBytes");
   check(o.triageTimeoutMs === undefined || positiveInt(o.triageTimeoutMs), "triageTimeoutMs");
+  check(o.enrichTimeoutMs === undefined || positiveInt(o.enrichTimeoutMs), "enrichTimeoutMs");
+  check(o.deliveryTimeoutMs === undefined || positiveInt(o.deliveryTimeoutMs), "deliveryTimeoutMs");
+  for (const key of Object.keys(o)) if (!KNOWN.has(key)) bad.push(key);
+  const classifyMs = (o.leases as { classifyMs?: unknown } | undefined)?.classifyMs;
+  const leaseMs = typeof classifyMs === "number" ? classifyMs : DEFAULTS.classifyLeaseMs;
+  const hooksMs =
+    ((o.triageTimeoutMs as number | undefined) ?? DEFAULTS.triageTimeoutMs) +
+    ((o.enrichTimeoutMs as number | undefined) ?? DEFAULTS.enrichTimeoutMs);
+  if (hooksMs >= leaseMs) bad.push("leases.classifyMs");
 
   const settleMs = (batch.settleMs as number | undefined) ?? DEFAULTS.settleMs;
   const maxWaitMs = (batch.maxWaitMs as number | undefined) ?? Math.max(DEFAULTS.maxWaitMs, settleMs);
   if (batch.maxWaitMs !== undefined && nonNegative(batch.maxWaitMs) && maxWaitMs < settleMs)
     bad.push("batch.maxWaitMs");
 
+  const unsigned = [...sources.entries()].filter(([, pack]) => !pack.signed);
+  if (o.production === true && bad.length > 0) {
+    for (const [name] of unsigned) bad.push(`sources[${name}].signed`);
+  }
   if (bad.length > 0) {
     const fields = [...new Set(bad)];
     throw new OpenInboxError("config_error", `open-inbox options are invalid: ${fields.join(", ")}.`, fields);
   }
 
   if (o.production === true) {
-    const unsigned = [...sources.values()].filter((pack) => !pack.signed).map((pack) => pack.name);
     if (unsigned.length > 0) {
       throw new Refusal(
         "unsigned_in_production",
-        `Source ${unsigned.join(", ")} allows unsigned requests, which production refuses. Give it its signing secret.`,
+        `Source ${unsigned.map(([name]) => name).join(", ")} allows unsigned requests, which production refuses. Give it its signing secret.`,
       );
     }
   }
@@ -236,7 +286,10 @@ export function resolveOptions(input: InboxOptions): ResolvedOptions {
     leases: {
       classifyMs: (leases.classifyMs as number | undefined) ?? DEFAULTS.classifyLeaseMs,
     },
+    classifyBatch: DEFAULTS.classifyBatch,
     triageTimeoutMs: input.triageTimeoutMs ?? DEFAULTS.triageTimeoutMs,
+    enrichTimeoutMs: input.enrichTimeoutMs ?? DEFAULTS.enrichTimeoutMs,
+    deliveryTimeoutMs: input.deliveryTimeoutMs ?? DEFAULTS.deliveryTimeoutMs,
     clock: input.clock ?? systemClock,
     ids: input.ids ?? (() => crypto.randomUUID()),
     logger: input.logger ?? silent,

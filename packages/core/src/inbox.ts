@@ -5,9 +5,10 @@ import type {
   DeliveryResult,
   RouteRef,
   RuntimeAdapter,
-  SourcePack,
   SourceRequest,
+  TriageDecision,
 } from "./interfaces.js";
+import { byTime } from "./memory-storage.js";
 import { type InboxOptions, type ResolvedOptions, resolveOptions } from "./options.js";
 import { applyRules } from "./rules.js";
 import {
@@ -87,7 +88,7 @@ export interface Inbox {
   /** Picks up anything a crash or a missed timer left behind. Run it on a schedule. */
   sweep(options?: { limit?: number }): Promise<SweepResult>;
   inspect(query?: InspectQuery): Promise<Inspection>;
-  /** Classifies events again from the start, as if they had just arrived. */
+  /** Classifies events in a final status again from the start, as if they had just arrived. Events in flight are skipped. */
   replay(options: { tenant?: string; eventIds: string[] }): Promise<number>;
   on<N extends InboxEventName>(name: N, handler: (payload: InboxEventMap[N]) => void): () => void;
   /** Resolves when background work started so far has finished. */
@@ -142,6 +143,46 @@ function errorName(error: unknown): string {
 }
 
 const routeId = (tenant: string, routeKey: string) => JSON.stringify([tenant, routeKey]);
+
+const PROTECTED = [
+  "id",
+  "tenant",
+  "source",
+  "sourceEventId",
+  "receivedAt",
+  "status",
+  "batchId",
+  "attempts",
+  "notBefore",
+  "duplicates",
+] as const;
+
+/** Problems with one parsed event, as field names; empty when it can be recorded. */
+function incomingProblems(event: unknown): string[] {
+  if (typeof event !== "object" || event === null) return ["event"];
+  const e = event as Record<string, unknown>;
+  const bad: string[] = [];
+  if (typeof e.sourceEventId !== "string" || e.sourceEventId === "") bad.push("sourceEventId");
+  if (typeof e.type !== "string" || e.type === "") bad.push("type");
+  if (e.trust !== "internal" && e.trust !== "untrusted") bad.push("trust");
+  if (!(e.occurredAt instanceof Date) || Number.isNaN(e.occurredAt.getTime())) bad.push("occurredAt");
+  if (typeof e.payload !== "object" || e.payload === null || Array.isArray(e.payload)) bad.push("payload");
+  if (e.urgency !== undefined && e.urgency !== "normal" && e.urgency !== "high") bad.push("urgency");
+  for (const key of ["subject", "routeKey", "subjectVersion"]) {
+    if (e[key] !== undefined && typeof e[key] !== "string") bad.push(key);
+  }
+  return bad;
+}
+
+/** A frozen copy, so a hook can't change the event it's shown. */
+function frozen(event: InboxEvent): Readonly<InboxEvent> {
+  return Object.freeze(structuredClone(event));
+}
+
+/** The reason's category for logs: model-written text after the first `:` stays out. */
+function reasonCategory(reason: string | null): string | null {
+  return reason === null ? null : (reason.split(":")[0] ?? null);
+}
 
 export function openInbox(options: InboxOptions): Inbox {
   const o: ResolvedOptions = resolveOptions(options);
@@ -210,6 +251,22 @@ export function openInbox(options: InboxOptions): Inbox {
     classifyTimer = { at: at.getTime(), cancel };
   }
 
+  async function withTimeout<T>(fn: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
+    const controller = new AbortController();
+    let cancel: () => void = () => {};
+    const timeout = new Promise<never>((_, reject) => {
+      cancel = clock.setTimer(() => {
+        controller.abort();
+        reject(new Error(`timed out after ${ms} ms`));
+      }, ms);
+    });
+    try {
+      return await Promise.race([fn(controller.signal), timeout]);
+    } finally {
+      cancel();
+    }
+  }
+
   async function ingest(
     input: IncomingEvent | IncomingEvent[],
     opts: { source: string; tenant?: string },
@@ -218,8 +275,18 @@ export function openInbox(options: InboxOptions): Inbox {
       throw new Refusal("unknown_source", `No source named "${opts.source}" is configured.`);
     }
     const tenant = tenantOf(opts.tenant);
+    const list = Array.isArray(input) ? input : [input];
+    list.forEach((incoming, i) => {
+      const problems = incomingProblems(incoming);
+      if (problems.length > 0) {
+        throw new Refusal(
+          "bad_request",
+          `Event ${i} from ${opts.source} is missing or has a bad ${problems.join(", ")}.`,
+        );
+      }
+    });
     const result: IngestResult = { accepted: [], duplicates: [] };
-    for (const incoming of Array.isArray(input) ? input : [input]) {
+    for (const incoming of list) {
       let event: InboxEvent = {
         id: o.ids(),
         tenant,
@@ -243,8 +310,12 @@ export function openInbox(options: InboxOptions): Inbox {
         attempts: 0,
         notBefore: null,
       };
-      if (o.redact)
-        event = { ...o.redact(event), id: event.id, tenant, source: opts.source, status: "received" };
+      if (o.redact) {
+        const redacted = o.redact(frozen(event));
+        const kept = Object.fromEntries(PROTECTED.map((key) => [key, event[key]]));
+        const trust = event.trust === "untrusted" ? "untrusted" : redacted.trust;
+        event = { ...structuredClone(redacted), ...kept, trust } as InboxEvent;
+      }
       const { inserted, event: stored } = await storage.insertEvent(event);
       if (inserted) {
         result.accepted.push(stored);
@@ -259,41 +330,11 @@ export function openInbox(options: InboxOptions): Inbox {
     return result;
   }
 
-  async function routeKeyFor(
-    event: InboxEvent,
-    pack: SourcePack | undefined,
-    ruleKey: string | undefined,
-  ): Promise<string> {
-    return (
-      ruleKey ??
-      o.routeKey?.(event) ??
-      pack?.routeKey?.(event) ??
-      event.routeKey ??
-      event.subject ??
-      `source:${event.source}`
-    );
-  }
-
-  async function withTimeout<T>(fn: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
-    const controller = new AbortController();
-    let cancel: () => void = () => {};
-    const timeout = new Promise<never>((_, reject) => {
-      cancel = clock.setTimer(() => {
-        controller.abort();
-        reject(new Error("timed out"));
-      }, ms);
-    });
-    try {
-      return await Promise.race([fn(controller.signal), timeout]);
-    } finally {
-      cancel();
-    }
-  }
-
   /** Classifies one claimed event. Returns the route it went pending on, if any. */
   async function classify(claimed: InboxEvent): Promise<RouteRef | null> {
     const expect = { status: "classifying" as const, notBefore: claimed.notBefore };
     const event = claimed;
+    const arrivedUntrusted = event.trust === "untrusted";
     const finish = async (status: EventStatus, patch: Partial<InboxEvent>, name?: InboxEventName) => {
       const ok = await storage.updateEvent(event.tenant, event.id, expect, {
         ...patch,
@@ -309,13 +350,35 @@ export function openInbox(options: InboxOptions): Inbox {
         id: event.id,
         source: event.source,
         rule: event.rule,
-        reason: event.reason,
+        reason: reasonCategory(event.reason),
       });
       if (name) emit(name as "dropped", { event });
       return true;
     };
+    const retryLater = async (reason: string, error: unknown): Promise<null> => {
+      const attempts = event.attempts + 1;
+      logger.warn(`${reason}`, {
+        id: event.id,
+        source: event.source,
+        attempt: attempts,
+        error: errorName(error),
+      });
+      if (attempts >= o.retry.attempts) {
+        await finish("dead", { attempts, reason });
+        return null;
+      }
+      const at = new Date(clock.now().getTime() + backoffMs(attempts, o.retry.baseMs, o.retry.maxMs));
+      const ok = await storage.updateEvent(event.tenant, event.id, expect, {
+        status: "received",
+        attempts,
+        reason,
+        notBefore: at,
+      });
+      if (ok) scheduleClassify(at);
+      return null;
+    };
 
-    if (event.subject !== null && event.subjectVersion !== null && event.attempts === 0) {
+    if (event.subject !== null && event.subjectVersion !== null) {
       const current = await storage.advanceSubjectVersion(
         event.tenant,
         event.source,
@@ -328,7 +391,14 @@ export function openInbox(options: InboxOptions): Inbox {
       }
     }
 
-    const outcome = applyRules(o.rules, event, o.defaultAction);
+    const pack = o.sources.get(event.source);
+    let outcome: ReturnType<typeof applyRules>;
+    let routeKey: string;
+    try {
+      outcome = applyRules(o.rules, frozen(event), o.defaultAction);
+    } catch (error) {
+      return retryLater("rule_failed", error);
+    }
     if (outcome.action === "drop") {
       await finish("dropped", { rule: outcome.rule, reason: outcome.rule ?? "default_action" }, "dropped");
       return null;
@@ -338,69 +408,71 @@ export function openInbox(options: InboxOptions): Inbox {
       return null;
     }
 
-    const pack = o.sources.get(event.source);
     let reason: string | null = outcome.rule;
     if (pack?.enrich) {
+      const enrich = pack.enrich.bind(pack);
       try {
-        const enriched = await pack.enrich(event, { now: clock.now() });
-        if (enriched?.payload) event.payload = enriched.payload;
+        const enriched = await withTimeout(
+          (signal) => enrich(frozen(event), { now: clock.now(), signal }),
+          o.enrichTimeoutMs,
+        );
+        if (enriched?.payload) event.payload = structuredClone(enriched.payload);
         if (enriched?.trust === "untrusted") event.trust = "untrusted";
       } catch (error) {
-        const attempts = event.attempts + 1;
-        logger.warn("enrich failed", {
+        if (event.attempts + 1 < o.retry.attempts) return retryLater("enrich_failed", error);
+        logger.warn("enrich failed; delivering without it", {
           id: event.id,
           source: event.source,
-          attempt: attempts,
           error: errorName(error),
         });
-        if (attempts < o.retry.attempts) {
-          const at = new Date(clock.now().getTime() + backoffMs(attempts, o.retry.baseMs, o.retry.maxMs));
-          const ok = await storage.updateEvent(event.tenant, event.id, expect, {
-            status: "received",
-            attempts,
-            reason: "enrich_failed",
-            notBefore: at,
-          });
-          if (ok) scheduleClassify(at);
-          return null;
-        }
         reason = "enrich_failed";
       }
+    }
+    if (arrivedUntrusted) event.trust = "untrusted";
+
+    try {
+      const view = frozen(event);
+      routeKey =
+        outcome.routeKey ??
+        o.routeKey?.(view) ??
+        pack?.routeKey?.(view) ??
+        event.routeKey ??
+        event.subject ??
+        `source:${event.source}`;
+    } catch (error) {
+      return retryLater("route_key_failed", error);
     }
 
     if (outcome.urgency) event.urgency = outcome.urgency;
     if (o.triage) {
-      let decision: Awaited<ReturnType<NonNullable<typeof o.triage>>> | undefined;
+      const triage = o.triage;
+      let decision: TriageDecision | undefined;
       try {
-        decision = await withTimeout(
-          (signal) => o.triage?.(event, { signal }) as Promise<typeof decision>,
-          o.triageTimeoutMs,
-        );
+        decision = await withTimeout((signal) => triage(frozen(event), { signal }), o.triageTimeoutMs);
       } catch (error) {
         logger.warn("triage failed; delivering", { id: event.id, error: errorName(error) });
       }
-      if (decision && (decision.action === "ignore" || decision.action === "deliver")) {
-        if (decision.action === "ignore") {
-          await finish(
-            "ignored",
-            {
-              rule: outcome.rule,
-              reason: `triage:${decision.reason}`,
-              payload: event.payload,
-              trust: event.trust,
-            },
-            "ignored",
-          );
-          return null;
-        }
+      if (decision?.action === "ignore") {
+        await finish(
+          "ignored",
+          {
+            rule: outcome.rule,
+            reason: `triage:${String(decision.reason)}`,
+            payload: event.payload,
+            trust: event.trust,
+          },
+          "ignored",
+        );
+        return null;
+      }
+      if (decision?.action === "deliver") {
         if (decision.urgency === "high") event.urgency = "high";
-        reason = `triage:${decision.reason}`;
+        reason = `triage:${String(decision.reason)}`;
       } else {
         reason = "triage_unsure";
       }
     }
 
-    const routeKey = await routeKeyFor(event, pack, outcome.routeKey);
     const ok = await finish(
       "pending",
       {
@@ -417,29 +489,36 @@ export function openInbox(options: InboxOptions): Inbox {
   }
 
   async function processEvents(opts: { tenant?: string; ids?: string[]; limit?: number } = {}): Promise<{
+    claimed: number;
     count: number;
     routes: RouteRef[];
   }> {
-    const now = clock.now();
-    const claimed = await storage.claimForClassify({
-      now,
-      leaseUntil: new Date(now.getTime() + o.leases.classifyMs),
-      limit: opts.limit ?? 100,
-      ...(opts.tenant !== undefined ? { tenant: opts.tenant } : {}),
-      ...(opts.ids !== undefined ? { ids: opts.ids } : {}),
-    });
     const routes = new Map<string, RouteRef>();
     let count = 0;
-    for (const event of claimed) {
-      try {
-        const route = await classify(event);
-        count += 1;
-        if (route) routes.set(routeId(route.tenant, route.routeKey), route);
-      } catch (error) {
-        logger.error("classify threw", { id: event.id, error: errorName(error) });
+    let claimedTotal = 0;
+    const limit = opts.limit ?? o.classifyBatch;
+    while (claimedTotal < limit) {
+      const now = clock.now();
+      const claimed = await storage.claimForClassify({
+        now,
+        leaseUntil: new Date(now.getTime() + o.leases.classifyMs),
+        limit: Math.min(o.classifyBatch, limit - claimedTotal),
+        ...(opts.tenant !== undefined ? { tenant: opts.tenant } : {}),
+        ...(opts.ids !== undefined ? { ids: opts.ids } : {}),
+      });
+      if (claimed.length === 0) break;
+      claimedTotal += claimed.length;
+      for (const event of claimed) {
+        try {
+          const route = await classify(event);
+          count += 1;
+          if (route) routes.set(routeId(route.tenant, route.routeKey), route);
+        } catch (error) {
+          logger.error("classify threw", { id: event.id, error: errorName(error) });
+        }
       }
     }
-    return { count, routes: [...routes.values()] };
+    return { claimed: claimedTotal, count, routes: [...routes.values()] };
   }
 
   async function work(ids?: string[]): Promise<void> {
@@ -447,13 +526,38 @@ export function openInbox(options: InboxOptions): Inbox {
     for (const route of routes) await drain(route);
   }
 
-  async function deliver(batch: Batch, events: InboxEvent[], route: Route): Promise<boolean> {
+  /** Delivers one batch. Returns its outcome. */
+  async function deliver(
+    batch: Batch,
+    events: InboxEvent[],
+    route: Route,
+  ): Promise<"delivered" | "failed" | "dead"> {
     const attempts = batch.attempts + 1;
-    const now = clock.now();
-    let result: DeliveryResult | undefined;
+    const started = { ...batch, attempts, status: "delivering" as const };
+    await storage.settleBatch(batch.tenant, batch.id, {
+      status: "delivering",
+      attempts,
+      nextAttemptAt: null,
+      deliveredAt: null,
+      error: batch.error,
+      sessionId: batch.sessionId,
+    });
+    let result: DeliveryResult;
     try {
-      result = (await o.runtime.deliver({ batch: { ...batch, attempts }, events, route })) ?? {};
+      const runtime = o.runtime;
+      result =
+        (await withTimeout(
+          (signal) =>
+            runtime.deliver({
+              batch: started,
+              events: events.map(frozen),
+              route: structuredClone(route),
+              signal,
+            }),
+          o.deliveryTimeoutMs,
+        )) ?? {};
     } catch (error) {
+      const now = clock.now();
       const permanent = error instanceof Error && error.name === "PermanentDeliveryError";
       const dead = permanent || attempts >= o.retry.attempts;
       const text = errorText(error);
@@ -469,8 +573,7 @@ export function openInbox(options: InboxOptions): Inbox {
         sessionId: batch.sessionId,
       });
       const settled = {
-        ...batch,
-        attempts,
+        ...started,
         status: dead ? ("dead" as const) : ("failed" as const),
         nextAttemptAt,
         error: text,
@@ -486,7 +589,7 @@ export function openInbox(options: InboxOptions): Inbox {
         emit("failed", { batch: settled, events, error: text });
         if (nextAttemptAt) scheduleDrain(batch, nextAttemptAt);
       }
-      return false;
+      return dead ? "dead" : "failed";
     }
     const deliveredAt = clock.now();
     const sessionId = result.sessionId !== undefined ? result.sessionId : route.sessionId;
@@ -498,15 +601,32 @@ export function openInbox(options: InboxOptions): Inbox {
       error: null,
       sessionId,
     });
-    await storage.saveRoute({
-      ...route,
+    await storage.recordDelivery(batch.tenant, batch.routeKey, {
       sessionId,
-      destination: result.destination !== undefined ? result.destination : route.destination,
-      lastDeliveredAt: deliveredAt,
+      ...(result.destination !== undefined ? { destination: result.destination } : {}),
+      deliveredAt,
     });
     logger.info("batch delivered", { batch: batch.id, routeKey: batch.routeKey, events: events.length });
-    emit("delivered", { batch: { ...batch, attempts, status: "delivered", deliveredAt, sessionId }, events });
-    return true;
+    emit("delivered", {
+      batch: { ...started, status: "delivered", deliveredAt, sessionId, error: null },
+      events,
+    });
+    return "delivered";
+  }
+
+  /** Dead-letters a batch whose earlier attempts used up the limit (a crash mid-delivery counts). */
+  async function deadLetter(batch: Batch, events: InboxEvent[]): Promise<void> {
+    const text = batch.error ?? "delivery never finished";
+    await storage.settleBatch(batch.tenant, batch.id, {
+      status: "dead",
+      attempts: batch.attempts,
+      nextAttemptAt: null,
+      deliveredAt: null,
+      error: text,
+      sessionId: batch.sessionId,
+    });
+    logger.warn("batch dead", { batch: batch.id, routeKey: batch.routeKey, attempt: batch.attempts });
+    emit("dead", { batch: { ...batch, status: "dead", error: text }, events, error: text });
   }
 
   async function heldBySpend(
@@ -514,50 +634,44 @@ export function openInbox(options: InboxOptions): Inbox {
     routeKey: string,
     events: InboxEvent[],
     now: Date,
-  ): Promise<{
-    keep: InboxEvent[];
-    until: Date | null;
-  }> {
-    const hourAgo = new Date(now.getTime() - 3_600_000 + 1);
+  ): Promise<InboxEvent[]> {
+    const windowStart = new Date(now.getTime() - 3_600_000 + 1);
     const release = (times: Date[]) => new Date(Math.min(...times.map((t) => t.getTime())) + 3_600_000);
-    const hold = async (held: InboxEvent[], until: Date, reason: string) => {
+    const hold = async (held: InboxEvent[], until: Date, why: string) => {
       for (const e of held) {
+        const reason = e.reason?.includes(why) ? e.reason : e.reason ? `${e.reason}; ${why}` : why;
         await storage.updateEvent(tenant, e.id, { status: "pending" }, { notBefore: until, reason });
       }
-      logger.info("events held", { routeKey, count: held.length, reason });
-      emit("held", { tenant, routeKey, eventIds: held.map((e) => e.id), until, reason });
+      logger.info("events held", { routeKey, count: held.length, reason: why });
+      emit("held", { tenant, routeKey, eventIds: held.map((e) => e.id), until, reason: why });
     };
-    const urgent = events.filter((e) => e.urgency === "high");
     let rest = events.filter((e) => e.urgency !== "high");
-    let until: Date | null = null;
     if (rest.length > 0 && o.spend.turnsPerRoutePerHour !== undefined) {
-      const times = await storage.batchTimes(tenant, hourAgo, { routeKey });
+      const times = await storage.batchTimes(tenant, windowStart, { routeKey });
       if (times.length >= o.spend.turnsPerRoutePerHour) {
-        until = release(times);
-        await hold(rest, until, "held:over_budget_route");
+        await hold(rest, release(times), "held:over_budget_route");
         rest = [];
       }
     }
     if (rest.length > 0 && o.spend.turnsPerSourcePerHour !== undefined) {
       for (const source of new Set(rest.map((e) => e.source))) {
-        const times = await storage.batchTimes(tenant, hourAgo, { source });
+        const times = await storage.batchTimes(tenant, windowStart, { source });
         if (times.length < o.spend.turnsPerSourcePerHour) continue;
-        const at = release(times);
         await hold(
           rest.filter((e) => e.source === source),
-          at,
+          release(times),
           "held:over_budget_source",
         );
         rest = rest.filter((e) => e.source !== source);
-        until = until && until < at ? until : at;
       }
     }
-    return { keep: [...urgent, ...rest].sort((a, b) => events.indexOf(a) - events.indexOf(b)), until };
+    return events.filter((e) => e.urgency === "high" || rest.includes(e));
   }
 
   async function drainLocked(tenant: string, routeKey: string): Promise<DrainResult> {
     let delivered = 0;
     for (;;) {
+      dirty.delete(routeId(tenant, routeKey));
       const now = clock.now();
       const route: Route = (await storage.getRoute(tenant, routeKey)) ?? {
         tenant,
@@ -575,9 +689,15 @@ export function openInbox(options: InboxOptions): Inbox {
           scheduleDrain({ tenant, routeKey }, open.nextAttemptAt);
           return { status: "retrying", delivered, until: open.nextAttemptAt };
         }
-        const events = await storage.getEvents(tenant, open.eventIds);
-        if (!(await deliver(open, events, route))) return { status: "idle", delivered };
-        delivered += 1;
+        const events = (await storage.getEvents(tenant, open.eventIds))
+          .filter((e) => e.batchId === open.id)
+          .sort(byTime);
+        if (open.attempts >= o.retry.attempts) {
+          await deadLetter(open, events);
+          continue;
+        }
+        const outcome = await deliver(open, events, route);
+        if (outcome === "delivered") delivered += 1;
         continue;
       }
 
@@ -605,11 +725,14 @@ export function openInbox(options: InboxOptions): Inbox {
         return { status: "settling", delivered, until };
       }
 
-      const { keep, until } = await heldBySpend(tenant, routeKey, eligible.slice(0, o.batch.maxEvents), now);
-      if (keep.length === 0) {
-        if (until) scheduleDrain({ tenant, routeKey }, until);
-        return until ? { status: "held", delivered, until } : { status: "idle", delivered };
-      }
+      const urgentFirst = [
+        ...eligible.filter((e) => e.urgency === "high"),
+        ...eligible.filter((e) => e.urgency !== "high"),
+      ];
+      const keep = (await heldBySpend(tenant, routeKey, urgentFirst.slice(0, o.batch.maxEvents), now)).sort(
+        byTime,
+      );
+      if (keep.length === 0) continue;
 
       const batch: Batch = {
         id: o.ids(),
@@ -627,14 +750,13 @@ export function openInbox(options: InboxOptions): Inbox {
         sessionId: route.sessionId,
       };
       await storage.createBatch(batch);
-      const events = keep.map((e) => ({
-        ...e,
-        status: "delivering" as const,
-        batchId: batch.id,
-        notBefore: null,
-      }));
-      if (!(await deliver(batch, events, route))) return { status: "idle", delivered };
-      delivered += 1;
+      const events = (await storage.getEvents(tenant, batch.eventIds))
+        .filter((e) => e.batchId === batch.id)
+        .sort(byTime);
+      if (events.length === 0) continue;
+      if (events.length !== batch.eventIds.length) batch.eventIds = events.map((e) => e.id);
+      const outcome = await deliver(batch, events, route);
+      if (outcome === "delivered") delivered += 1;
     }
   }
 
@@ -642,31 +764,23 @@ export function openInbox(options: InboxOptions): Inbox {
     const tenant = tenantOf(ref.tenant);
     const id = routeId(tenant, ref.routeKey);
     for (;;) {
-      dirty.delete(id);
+      dirty.add(id);
       const locked = await storage.withRouteLock(tenant, ref.routeKey, () =>
         drainLocked(tenant, ref.routeKey),
       );
-      if (!locked.acquired) {
-        dirty.add(id);
-        return { status: "busy" };
-      }
+      if (!locked.acquired) return { status: "busy" };
       if (!dirty.has(id)) return locked.value;
     }
   }
 
   async function sweep(opts: { limit?: number } = {}): Promise<SweepResult> {
     const limit = opts.limit ?? 100;
-    let classified = 0;
-    for (;;) {
-      const { count } = await processEvents({ limit });
-      classified += count;
-      if (count < limit) break;
-    }
+    const { count } = await processEvents({ limit });
     const routes: SweepResult["routes"] = [];
-    for (const ref of await storage.activeRoutes(limit)) {
+    for (const ref of await storage.activeRoutes(clock.now(), limit)) {
       routes.push({ ...ref, result: await drain(ref) });
     }
-    return { classified, routes };
+    return { classified: count, routes };
   }
 
   async function handle(request: Request, opts: HandleOptions): Promise<Response> {
@@ -675,12 +789,7 @@ export function openInbox(options: InboxOptions): Inbox {
       if (!pack) throw new Refusal("unknown_source", `No source named "${opts.source}" is configured.`);
       let tenant = DEFAULT_TENANT;
       if (o.tenancy) {
-        let found: string | undefined;
-        try {
-          found = await o.tenancy.from(request);
-        } catch (error) {
-          if (isRefusal(error)) throw error;
-        }
+        const found = await o.tenancy.from(request);
         if (found === undefined || found === "") {
           throw new Refusal("tenant_mismatch", "This request doesn't name a tenant open-inbox knows.");
         }
@@ -702,6 +811,8 @@ export function openInbox(options: InboxOptions): Inbox {
         if (isRefusal(error)) throw error;
         throw new Refusal("bad_request", `The ${pack.name} request couldn't be read as an event.`);
       }
+      if (!Array.isArray(incoming))
+        throw new Refusal("bad_request", `The ${pack.name} pack didn't return a list of events.`);
       const result = await ingest(incoming, { source: pack.name, tenant });
       if (o.autoDrain && result.accepted.length > 0 && !closed) {
         const background = track(work(result.accepted.map((e) => e.id)));

@@ -17,7 +17,13 @@ export const DEFAULTS = {
   /** unmeasured */
   classifyLeaseMs: 30_000,
   /** unmeasured */
+  classifyBatch: 10,
+  /** unmeasured */
   triageTimeoutMs: 10_000,
+  /** unmeasured */
+  enrichTimeoutMs: 10_000,
+  /** unmeasured: eve's send returns once the turn is queued, not when it finishes. */
+  deliveryTimeoutMs: 60_000,
   /** unmeasured: webhook bodies from Linear, Resend and PostHog are a few KB. */
   maxBodyBytes: 1_048_576,
   /** Linear's documented webhook timestamp window. */
