@@ -43,6 +43,25 @@ importers:
         specifier: 3.6.4
         version: 3.6.4
 
+  packages/bench:
+    dependencies:
+      '@open-inbox/core':
+        specifier: workspace:*
+        version: link:../core
+      '@open-inbox/postgres':
+        specifier: workspace:*
+        version: link:../postgres
+      '@open-inbox/sources':
+        specifier: workspace:*
+        version: link:../sources
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
+
   packages/core: {}
 
   packages/eve:

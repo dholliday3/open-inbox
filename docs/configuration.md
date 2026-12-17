@@ -38,7 +38,7 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 | `defaultAction` | `"keep"` | What happens to an event no rule matches: `"deliver"`, `"keep"` or `"drop"`. "Keep" records it without a turn, which is the start-quiet default |
 | `triage` | none | `(event, ctx) → { action: "deliver" \| "ignore", urgency?, reason }`. Unsure must return `deliver` |
 | `routeKey` | the source pack's default | `(event) → string`. A rule can override it per event |
-| `batch.settleMs` | measured; until then 2,000 ms (Connie's `INBOX_BATCH_MS`) | Wait this long after the last event on a route before delivering |
+| `batch.settleMs` | 2,000 ms (Connie's `INBOX_BATCH_MS`; docs/defaults.md has the load test) | Wait this long after the last event on a route before delivering |
 | `batch.maxWaitMs` | measured | Deliver even if events keep arriving |
 | `batch.maxEvents` | measured | Split a batch bigger than this |
 | `retry` | 5 attempts with backoff (Connie's outbox engine) | For delivery and dispatch |

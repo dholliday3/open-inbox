@@ -77,15 +77,15 @@ Every bug found anywhere becomes a scenario.
 - dead tuples and WAL bytes per 1,000 events;
 - the rate at which p95 passes the settle window.
 
-It reports the same for the DBOS engine once it exists.
+It reports the same for the DBOS engine once it exists. `docs/defaults.md` has the command, the machine and the results.
 
 **These numbers decide the scaling steps** in design section 11: move to a separate Postgres, add processes, or put a log in front. They replace the published benchmarks, which disagree with each other.
 
 ## 5. Triage eval
 
-1. Export a few weeks of Dwight's ledger: the events that reached triage, without payload fields marked private.
+1. Export a few weeks of Dwight's ledger with `open-inbox-bench export`: the events that reached triage, as stored after the `redact` hook.
 2. Daniel or Tim labels a sample: "worth a turn" or not, and urgency.
-3. Report triage precision, recall and cost per event against those labels.
+3. `open-inbox-bench triage` reports triage precision, recall, urgency agreement and cost per event against those labels.
 
 Recall matters more than precision: a missed customer email costs more than a wasted turn.
 
