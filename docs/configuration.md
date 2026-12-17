@@ -31,7 +31,7 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 
 | Option | Default | What it does |
 |---|---|---|
-| `storage` | **required** | `postgres(pool, { schema })`, `memoryStorage()`, or your own `Storage` |
+| `storage` | **required** | `postgres(pool, { schema })` (create the tables with `migrate(pool, { schema })`; each running drain holds one pool connection), `memoryStorage()`, or your own `Storage` |
 | `sources` | **required** | Source packs, each with its own secrets and options |
 | `runtime` | **required** | `eveRuntime(...)` or `callbackRuntime(fn)` |
 | `rules` | `[]` | Ordered rules; first match wins |

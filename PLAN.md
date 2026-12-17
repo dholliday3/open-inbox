@@ -50,7 +50,7 @@ It plugs into eve first and works with any runtime through a callback. It needs 
 ```
 packages/core        event schema, ledger operations, rules, routing, batching, outbox policies,
                      the Storage/Engine/RuntimeAdapter/SourcePack interfaces, in-memory storage
-packages/pg          Postgres storage and engine: migrations, advisory locks, wake, sweep
+packages/postgres    Postgres storage: migrations, advisory locks, the claim queue
 packages/sources     linear, resend-inbound, posthog, standard-webhooks, timer
 packages/eve         eve custom channel, delivery to sessions, sweep schedule, outbox tool
 packages/outbox      dispatchers: slack, resend, webhook
@@ -58,6 +58,7 @@ packages/cli         open-inbox migrate | replay | inspect
 packages/dbos        later: the DBOS engine (M9)
 packages/bench       private: load tests and the triage eval
 testing/             fake providers (Linear, Resend, PostHog), a fake runtime, a scripted clock
+testing/conformance  the storage conformance suite and shared test helpers
 testing/scenarios    the scenario library (YAML)
 examples/eve-agent   a minimal eve agent using open-inbox, used by the end-to-end tests
 ```
