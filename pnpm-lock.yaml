@@ -34,6 +34,9 @@ importers:
       '@open-inbox/core':
         specifier: workspace:*
         version: link:../core
+      '@open-inbox/outbox':
+        specifier: workspace:*
+        version: link:../outbox
       pg:
         specifier: 8.23.1
         version: 8.23.1
@@ -57,6 +60,9 @@ importers:
       '@open-inbox/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@open-inbox/outbox':
+        specifier: workspace:*
+        version: link:../../packages/outbox
     devDependencies:
       vitest:
         specifier: 5.1.2

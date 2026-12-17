@@ -11,7 +11,8 @@
     }
   },
   "dependencies": {
-    "@open-inbox/core": "workspace:*"
+    "@open-inbox/core": "workspace:*",
+    "@open-inbox/outbox": "workspace:*"
   },
   "devDependencies": {
     "vitest": "5.1.2"

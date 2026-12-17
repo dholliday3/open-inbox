@@ -64,7 +64,8 @@ export function memoryOutboxStorage(): OutboxStorage {
     async update(tenant, id, expect, patch: OutboxPatch) {
       const row = inTenant(tenant, id);
       if (!row || !matches(row, expect)) return false;
-      Object.assign(row, copy(patch));
+      for (const [field, v] of Object.entries(patch))
+        if (v !== undefined) Object.assign(row, { [field]: copy(v) });
       return true;
     },
 

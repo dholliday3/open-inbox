@@ -33,6 +33,9 @@ export const quote = (schema: string) => `"${schema}"`;
 const EVENT_STATUSES =
   "'received', 'classifying', 'dropped', 'kept', 'ignored', 'stale', 'pending', 'delivering', 'delivered', 'failed', 'dead'";
 
+const OUTBOX_STATUSES =
+  "'queued', 'waiting_approval', 'held', 'sending', 'sent', 'failed', 'refused', 'declined', 'merged', 'dead'";
+
 /** Each migration runs once, in order, inside one transaction. `$s` is the quoted schema name. */
 export const migrations: ReadonlyArray<{ version: number; name: string; sql: string }> = [
   {
@@ -110,6 +113,50 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
         version text not null,
         primary key (tenant, source, subject)
       );
+    `,
+  },
+  {
+    version: 2,
+    name: "outbox",
+    sql: `
+      create table $s.outbox (
+        seq bigint generated always as identity,
+        id text not null,
+        tenant text not null,
+        destination text not null,
+        recipient text not null,
+        kind text not null check (kind in ('message', 'digest')),
+        subject text,
+        body text not null,
+        meta jsonb,
+        urgency text not null check (urgency in ('normal', 'high')),
+        status text not null check (status in (${OUTBOX_STATUSES})),
+        reason text,
+        error text,
+        approval text not null check (approval in ('unchecked', 'not_required', 'pending', 'yes', 'no')),
+        decided_by text,
+        not_before timestamptz,
+        attempts integer not null default 0,
+        idempotency_key text not null,
+        input_hash text not null,
+        provider_message_id text,
+        sent_at timestamptz,
+        created_at timestamptz not null,
+        paced boolean not null default false,
+        digest_id text,
+        member_ids text[] not null default '{}',
+        duplicates integer not null default 0,
+        claim_token text,
+        lease_until timestamptz,
+        primary key (tenant, id),
+        unique (tenant, idempotency_key)
+      );
+      create index outbox_claimable on $s.outbox (created_at, seq)
+        where status in ('queued', 'held', 'failed', 'sending');
+      create index outbox_sent on $s.outbox (tenant, destination, recipient, sent_at)
+        where status = 'sent';
+      create index outbox_by_recipient on $s.outbox (tenant, destination, recipient, created_at, seq);
+      create index outbox_by_time on $s.outbox (tenant, created_at, seq);
     `,
   },
 ];
