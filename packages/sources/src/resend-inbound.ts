@@ -27,11 +27,35 @@ export type ResendInboundOptions = SecretOptions & {
   /** Sender domains whose mail is `internal`. Exact match; everything else is `untrusted`. */
   trustedDomains?: string[];
   fetch?: Fetch;
+  /** Largest email `enrich` reads from Resend's API; a larger one is delivered without its body, as untrusted. Default 1 MiB, unmeasured. */
+  maxEmailBytes?: number;
   /** Default 5 minutes, the Svix libraries' tolerance. */
   maxSkewMs?: number;
 };
 
 const API = "https://api.resend.com/emails/receiving/";
+const MAX_EMAIL_BYTES = 1_048_576;
+
+/** The response body, or undefined once it passes `max` bytes. */
+async function readCapped(response: Response, max: number): Promise<string | undefined> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) return undefined;
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
 /** `Ann <ann@acme.com>` → `{ address: "ann@acme.com", name: "Ann" }`. */
 function mailbox(value: string | undefined): { address: string; name?: string } | undefined {
@@ -85,6 +109,10 @@ export function resendInbound(options: ResendInboundOptions): SourcePack {
   }
   const trusted = new Set(domains.map((d) => d.toLowerCase()));
   const fetchFn: Fetch = options.fetch ?? ((url, init) => globalThis.fetch(url, init));
+  const maxEmailBytes: unknown = options.maxEmailBytes ?? MAX_EMAIL_BYTES;
+  if (typeof maxEmailBytes !== "number" || !Number.isInteger(maxEmailBytes) || maxEmailBytes <= 0) {
+    throw configError("resend-inbound", "maxEmailBytes", "must be a positive whole number of bytes");
+  }
 
   return {
     name: "resend-inbound",
@@ -133,19 +161,27 @@ export function resendInbound(options: ResendInboundOptions): SourcePack {
         signal: context.signal,
       });
       if (!response.ok) throw new Error(`Resend's received-emails API answered ${response.status}.`);
-      const fetched: unknown = await response.json();
+      const body = await readCapped(response, maxEmailBytes);
+      if (body === undefined) {
+        return { payload: { ...event.payload, emailTooLarge: true }, trust: "untrusted" };
+      }
+      const fetched: unknown = JSON.parse(body);
       if (typeof fetched !== "object" || fetched === null || Array.isArray(fetched)) {
         throw new Error("Resend's received-emails API didn't return an email.");
       }
       // `raw` holds a signed download link: a credential, not content.
       const { raw: _raw, ...email } = fetched as JsonObject;
+      // Inline images come as data: URIs in the HTML; the text part says the same in far less.
+      if (typeof email.text === "string" && email.text !== "" && typeof email.html === "string")
+        delete email.html;
       const payload: JsonObject = { ...event.payload, email };
       if (event.trust !== "internal") return { payload };
       const auth = child(email, "authentication");
       const headerDomain = domainOf(header(child(email, "headers"), "from"));
       const forged =
         text(auth, "dmarc") !== "pass" ||
-        (headerDomain !== undefined && headerDomain !== domainOf(text(data, "from")));
+        headerDomain === undefined ||
+        headerDomain !== domainOf(text(data, "from"));
       return forged ? { payload, trust: "untrusted" } : { payload };
     },
   };

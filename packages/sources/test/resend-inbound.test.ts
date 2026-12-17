@@ -132,6 +132,7 @@ describe("resend-inbound", () => {
       spoofed: { authentication: { spf: "fail", dkim: "fail", dmarc: "fail" } },
       mismatch: { headers: { from: "CEO <ceo@elsewhere.test>" } },
       genuine: { headers: { from: "Tim <tim@servicepro.co>" } },
+      unreadable: { headers: { from: "undisclosed-recipients:;" } },
     });
     const enriching = resendInbound({
       secret: SECRET,
@@ -148,7 +149,30 @@ describe("resend-inbound", () => {
     expect(await run("outside", "a@client.test")).toBe("untrusted");
     expect(await run("spoofed", "tim@servicepro.co")).toBe("untrusted");
     expect(await run("mismatch", "tim@servicepro.co")).toBe("untrusted");
+    expect(await run("unreadable", "tim@servicepro.co")).toBe("untrusted");
     expect(await run("genuine", "tim@servicepro.co")).toBe("internal");
+  });
+
+  it("keeps the text body over the html, and stores an email over maxEmailBytes as untrusted, without it", async () => {
+    const api = fakeResendApi(API_KEY, {
+      "email-1": { text: "Plain words", html: "<p>Plain words</p>", headers: { from: "tim@servicepro.co" } },
+    });
+    const options = { secret: SECRET, apiKey: API_KEY, trustedDomains: ["servicepro.co"], fetch: api.fetch };
+    const enrich = async (maxEmailBytes?: number) => {
+      const pack = resendInbound({ ...options, maxEmailBytes });
+      const [event] = await accept(
+        pack,
+        fake.emailReceived({ email_id: "email-1", from: "tim@servicepro.co" }, { at: NOW }),
+      );
+      return pack.enrich?.(stored(event!), { now: NOW, signal: new AbortController().signal });
+    };
+    const normal = await enrich();
+    expect(normal?.payload?.email).toMatchObject({ text: "Plain words" });
+    expect(normal?.payload?.email).not.toHaveProperty("html");
+    const big = await enrich(100);
+    expect(big?.trust).toBe("untrusted");
+    expect(big?.payload).toMatchObject({ emailTooLarge: true });
+    expect(big?.payload?.email).toBeUndefined();
   });
 
   it("routes a reply onto its original's thread once enrich reads References", async () => {

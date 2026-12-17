@@ -95,24 +95,35 @@ export function linear(options: LinearOptions): SourcePack {
       }
       const kind = snake(entity);
       const url = text(body, "url");
+      const id = text(data, "id");
+      // Keyed on the issue's id: its identifier (ENG-123) changes when the issue moves team.
+      const issueId =
+        kind === "issue"
+          ? id
+          : kind === "comment"
+            ? (text(data, "issueId") ?? text(child(data, "issue"), "id"))
+            : undefined;
       const identifier =
         kind === "issue"
           ? (text(data, "identifier") ?? identifierFromUrl(url))
           : kind === "comment"
             ? (text(child(data, "issue"), "identifier") ?? identifierFromUrl(url))
             : undefined;
-      const id = text(data, "id");
-      const subject = identifier ? `linear:issue:${identifier}` : id ? `linear:${kind}:${id}` : undefined;
+      const subject = issueId ? `linear:issue:${issueId}` : id ? `linear:${kind}:${id}` : undefined;
       // Only an event about the subject itself carries its version; a comment's updatedAt isn't its issue's.
-      const ownSubject = kind !== "comment" || !identifier;
+      const ownSubject = kind !== "comment" || !issueId;
       const updatedAt = text(data, "updatedAt");
       const actor = actorOf(body);
+      // Linear doesn't say whether a retry keeps its Linear-Delivery id, so retries dedupe on what they carry.
+      const webhookId = text(body, "webhookId");
       const event: IncomingEvent = {
-        sourceEventId: delivery,
+        sourceEventId:
+          webhookId && id && updatedAt ? `${webhookId}:${entity}:${action}:${id}:${updatedAt}` : delivery,
         type: `linear.${kind}.${PAST[action] ?? action}`,
-        trust: "internal",
+        // Intake integrations and bots post outside text: only a person's change is internal.
+        trust: actor && !actor.isBot ? "internal" : "untrusted",
         occurredAt: toDate(body.createdAt) ?? toDate(body.webhookTimestamp) ?? request.now,
-        payload: body,
+        payload: identifier ? { ...body, identifier } : body,
       };
       if (subject) {
         event.subject = subject;

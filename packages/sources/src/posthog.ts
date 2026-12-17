@@ -1,5 +1,5 @@
 // Format: PostHog docs "Customizing destinations" (event globals) and "Send PostHog event data using webhooks".
-import type { Actor, InboxEvent, IncomingEvent, JsonObject, SourcePack } from "@open-inbox/core";
+import type { Actor, InboxEvent, IncomingEvent, JsonObject, SourcePack, Trust } from "@open-inbox/core";
 import { Refusal } from "@open-inbox/core";
 import { decodeSecret, readStandardHeaders, STANDARD_TOLERANCE_MS, verifyStandard } from "./signing.js";
 import {
@@ -34,6 +34,8 @@ export type PostHogOptions = SecretOptions & {
   header?: string;
   /** Default `posthog:<event name>`. */
   routeKey?: (event: PostHogEvent, inboxEvent: InboxEvent) => string | undefined;
+  /** Default `untrusted`: anyone with the public project key can send events. Pass `internal` for a destination that only forwards your server's events or alerts. */
+  trust?: Trust;
   /** For `standard-webhooks` signing. Default 5 minutes, the Svix libraries' tolerance. */
   maxSkewMs?: number;
 };
@@ -54,6 +56,10 @@ export function posthog(options: PostHogOptions): SourcePack {
   const headerName = options.header ?? "x-posthog-secret";
   if (typeof headerName !== "string" || !/^[A-Za-z0-9-]+$/.test(headerName)) {
     throw configError("posthog", "header", "must be an HTTP header name");
+  }
+  const trust = options.trust ?? "untrusted";
+  if (trust !== "internal" && trust !== "untrusted") {
+    throw configError("posthog", "trust", 'must be "internal" or "untrusted"');
   }
   if (options.routeKey !== undefined && typeof options.routeKey !== "function") {
     throw configError("posthog", "routeKey", "must be a function");
@@ -100,7 +106,7 @@ export function posthog(options: PostHogOptions): SourcePack {
         {
           sourceEventId: id,
           type: `posthog.${event.event}`,
-          trust: "internal",
+          trust,
           occurredAt: toDate(event.timestamp) ?? request.now,
           payload: body,
           ...(Object.keys(actor).length > 0 ? { actor } : {}),

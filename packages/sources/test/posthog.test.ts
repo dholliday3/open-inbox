@@ -19,7 +19,7 @@ describe("posthog with a shared-secret header", () => {
     expect(event).toMatchObject({
       sourceEventId: "01934f2e-7b6a-7c3d-9e8f-0a1b2c3d4e5f",
       type: "posthog.$pageview",
-      trust: "internal",
+      trust: "untrusted",
       occurredAt: new Date("2024-01-01T12:00:00Z"),
       actor: { id: "1234", name: "max@posthog.com" },
     });
