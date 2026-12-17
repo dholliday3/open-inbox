@@ -15,6 +15,7 @@
   ],
   "dependencies": {
     "@open-inbox/core": "workspace:*",
+    "@open-inbox/outbox": "workspace:*",
     "pg": "8.23.1"
   },
   "devDependencies": {

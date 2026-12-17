@@ -2,7 +2,7 @@ import { callbackRuntime, OpenInboxError } from "@open-inbox/core";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { incoming, ManualClock } from "../../../testing/conformance/src/index.js";
-import { migrate, postgres } from "../src/index.js";
+import { migrate, migrations, postgres } from "../src/index.js";
 import { databaseUrl, freshSchema, pool, schemaName } from "./helpers.js";
 import { make } from "./make.js";
 
@@ -22,7 +22,7 @@ describe.skipIf(!databaseUrl)("postgres", () => {
   it("migrates once, however many processes run it", async () => {
     const schema = schemaName();
     const runs = await Promise.all([1, 2, 3, 4, 5].map(() => migrate(pool(1), { schema })));
-    expect(runs.flat()).toEqual([1]);
+    expect(runs.flat()).toEqual(migrations.map((m) => m.version));
     expect(await migrate(pool(1), { schema })).toEqual([]);
   });
 

@@ -42,6 +42,7 @@ export function memoryOutboxStorage(): OutboxStorage {
     },
 
     async claim({ now, leaseUntil, token, limit, tenant, ids }) {
+      if (ids && tenant === undefined) throw new Error("A claim by ids needs a tenant.");
       const pool = ids ? ids.flatMap((id) => rows.get(id) ?? []) : [...rows.values()];
       const t = now.getTime();
       const claimed: OutboxMessage[] = [];
@@ -64,7 +65,8 @@ export function memoryOutboxStorage(): OutboxStorage {
     async update(tenant, id, expect, patch: OutboxPatch) {
       const row = inTenant(tenant, id);
       if (!row || !matches(row, expect)) return false;
-      Object.assign(row, copy(patch));
+      for (const [field, v] of Object.entries(patch))
+        if (v !== undefined) Object.assign(row, { [field]: copy(v) });
       return true;
     },
 

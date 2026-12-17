@@ -84,8 +84,12 @@ export function providerKey(message: Pick<OutboxMessage, "tenant" | "idempotency
 
 const hashOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
+/** Postgres text can't hold NUL, so no stored string may carry one. */
+const NUL = "\u0000";
+const hasNul = (v: unknown) => typeof v === "string" && v.includes(NUL);
+
 function errorText(error: unknown): string {
-  if (error instanceof Error) return `${error.name}: ${error.message}`.slice(0, 500);
+  if (error instanceof Error) return `${error.name}: ${error.message}`.replaceAll(NUL, "").slice(0, 500);
   return "non-error thrown";
 }
 
@@ -142,10 +146,15 @@ export function openOutbox(options: OutboxOptions): Outbox {
     if (i.urgency !== undefined && i.urgency !== "normal" && i.urgency !== "high") bad.push("urgency");
     if (!nonEmpty(i.idempotencyKey) || (i.idempotencyKey as string).length > MAX_KEY)
       bad.push("idempotencyKey");
+    for (const field of ["destination", "recipient", "body", "subject", "idempotencyKey"] as const) {
+      if (hasNul(i[field]) && !bad.includes(field)) bad.push(field);
+    }
+    if (isObject(i.meta) && JSON.stringify(i.meta).includes("\\u0000") && !bad.includes("meta"))
+      bad.push("meta");
     if (bad.length > 0) {
       throw new Refusal(
         "bad_request",
-        `The outbox message is missing or has bad fields: ${bad.join(", ")}. The destination must be configured and the idempotency key at most ${MAX_KEY} characters.`,
+        `The outbox message is missing or has bad fields: ${bad.join(", ")}. The destination must be configured, the idempotency key at most ${MAX_KEY} characters, and no field may contain a NUL character.`,
       );
     }
     const now = clock.now();
@@ -212,8 +221,12 @@ export function openOutbox(options: OutboxOptions): Outbox {
       leaseUntil,
       token,
       limit: opts.limit ?? OUTBOX_DEFAULTS.dispatchLimit,
-      ...(opts.tenant !== undefined ? { tenant: opts.tenant } : {}),
-      ...(opts.ids !== undefined ? { ids: opts.ids } : {}),
+      // Ids are unique only within a tenant, so a claim by id always names one.
+      ...(opts.ids !== undefined
+        ? { tenant: tenantOf(opts.tenant), ids: opts.ids }
+        : opts.tenant !== undefined
+          ? { tenant: opts.tenant }
+          : {}),
     });
     summary.claimed = claimed.length;
     const groups = new Map<string, OutboxMessage[]>();
@@ -237,11 +250,14 @@ export function openOutbox(options: OutboxOptions): Outbox {
 
   /** One claim's work: every decision is written with the claim token as its expectation. */
   class Run {
-    constructor(
-      private token: string,
-      private leaseUntil: Date,
-      private summary: DispatchSummary,
-    ) {}
+    private readonly token: string;
+    private readonly leaseUntil: Date;
+    private readonly summary: DispatchSummary;
+    constructor(token: string, leaseUntil: Date, summary: DispatchSummary) {
+      this.token = token;
+      this.leaseUntil = leaseUntil;
+      this.summary = summary;
+    }
 
     private async finish(m: OutboxMessage, patch: Partial<OutboxMessage>): Promise<OutboxMessage | null> {
       const ok = await storage.update(
@@ -574,7 +590,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
           status: "sent" as const,
           reason: null,
           error: null,
-          providerMessageId: result.providerMessageId,
+          providerMessageId: String(result.providerMessageId).replaceAll(NUL, ""),
           sentAt: clock.now(),
           claimToken: null,
           leaseUntil: null,

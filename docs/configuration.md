@@ -67,7 +67,7 @@ Each pack comes from `@open-inbox/sources` or its subpath (`/linear`, `/resend-i
 
 | Option | Default | What it does |
 |---|---|---|
-| `storage` | **required** | `memoryOutboxStorage()` or your own `OutboxStorage` (its doc comments are the contract) |
+| `storage` | **required** | `postgresOutbox(pool, { schema })` from `@open-inbox/postgres` (the `outbox` tables `migrate` makes; `lockLeaseMs`, default 30 s and unmeasured, is how long a dead process leaves a recipient busy; keep the processes' clocks in sync, since claims are timed by them), `memoryOutboxStorage()` for tests, or your own `OutboxStorage` (its doc comments are the contract, and `testing/conformance` checks it) |
 | `destinations` | **required** | Named dispatchers, e.g. `slack: slackDispatcher({ token })`, `email: resendDispatcher({ apiKey, from })`, `hooks: webhookDispatcher({ url, secret })` |
 | `requiresApproval` | `["email"]` | Destination names or dispatcher kinds that wait for a person's yes |
 | `approve` | none; **required** if any configured destination requires approval | `(message) → Promise<"yes" \| "no" \| "pending">`. See "Approval" below |

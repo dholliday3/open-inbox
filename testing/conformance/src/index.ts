@@ -512,3 +512,4 @@ export function storageConformance(
     });
   });
 }
+export { outboxStorageConformance, sampleMessage } from "./outbox.js";
