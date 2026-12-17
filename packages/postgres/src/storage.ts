@@ -25,6 +25,11 @@ import { checkSchemaName, DEFAULT_SCHEMA, quote } from "./schema.js";
 export interface PostgresOptions {
   /** The schema holding open-inbox's tables. Default `open_inbox`. Create it with `migrate`. */
   schema?: string;
+  /**
+   * Most route locks held at once; each holds a pooled connection for a whole delivery. Further drains wait
+   * without a connection, so webhooks can still record events. Default: the pool's size less 2, at least 1.
+   */
+  maxLocks?: number;
 }
 
 type Query = <R extends QueryResultRow>(text: string, values?: unknown[]) => Promise<QueryResult<R>>;
@@ -179,6 +184,21 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
   const schema = checkSchemaName(options.schema ?? DEFAULT_SCHEMA);
   const s = quote(schema);
   const held = new AsyncLocalStorage<Held>();
+  const maxLocks = options.maxLocks ?? Math.max(1, (pool.options.max ?? 10) - 2);
+  let locksHeld = 0;
+  const waiting: Array<() => void> = [];
+  const takeSlot = async () => {
+    if (locksHeld < maxLocks) {
+      locksHeld += 1;
+      return;
+    }
+    await new Promise<void>((resolve) => waiting.push(resolve));
+  };
+  const freeSlot = () => {
+    const next = waiting.shift();
+    if (next) next();
+    else locksHeld -= 1;
+  };
 
   const queryOn =
     (client: Pool | PoolClient): Query =>
@@ -272,7 +292,7 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
     },
 
     async claimForClassify({ now, leaseUntil, limit, tenant, ids }) {
-      // SKIP LOCKED: a concurrent claimer passes over rows another is taking instead of waiting for them.
+      // SKIP LOCKED lets sweeps pass over rows another claimer holds; a claim by id waits, so a duplicate's upsert can't hide it.
       const { rows } = await query<EventRow & { seq: string }>(
         `with picked as (
            select tenant, id from ${s}.events
@@ -282,7 +302,7 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
              and ($4::text[] is null or id = any($4::text[]))
            ${EVENT_ORDER}
            limit $5
-           for update skip locked
+           for update ${ids ? "" : "skip locked"}
          )
          update ${s}.events e set status = 'classifying', not_before = $2
          from picked where e.tenant = picked.tenant and e.id = picked.id
@@ -344,7 +364,14 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
 
     async withRouteLock<T>(tenant: string, routeKey: string, fn: () => Promise<T>): Promise<LockResult<T>> {
       // A 64-bit hash of schema, tenant and route key: a collision only makes two routes take turns.
-      const client = await pool.connect();
+      await takeSlot();
+      let client: PoolClient;
+      try {
+        client = await pool.connect();
+      } catch (error) {
+        freeSlot();
+        throw error;
+      }
       let lost: Error | undefined;
       const onError = (error: Error) => {
         lost = error;
@@ -365,7 +392,11 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
         try {
           return { acquired: true, value: await held.run(h, fn) };
         } finally {
-          await h.queue;
+          let last: Promise<unknown>;
+          do {
+            last = h.queue;
+            await last;
+          } while (last !== h.queue);
           h.open = false;
         }
       } finally {
@@ -378,6 +409,7 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
         }
         client.off("error", onError);
         client.release(lost ?? false);
+        freeSlot();
       }
     },
 
@@ -510,6 +542,8 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
              else coalesce(next_attempt_at, 'epoch'::timestamptz) end as at
            from ${s}.batches where status in ('delivering', 'failed')
          ) due where at <= $1
+           and not exists (select 1 from ${s}.routes r
+             where r.tenant = due.tenant and r.route_key = due.route_key and r.paused)
          group by tenant, route_key order by min(at), tenant, route_key limit $2`,
         [now, limit],
       );

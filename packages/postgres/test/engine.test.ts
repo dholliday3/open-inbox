@@ -104,7 +104,7 @@ describe.skipIf(!databaseUrl)("postgres engine", () => {
     await restarted.close();
   });
 
-  it("never lets two drains in separate processes hold the same route key at once", async () => {
+  it("never lets two drains on separate connections hold the same route key at once", async () => {
     const { schema } = await storageOnFreshSchema();
     const clock = new ManualClock();
     let inFlight = 0;

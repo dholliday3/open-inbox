@@ -383,6 +383,8 @@ export function storageConformance(
         "a/failed",
       ]);
       expect((await s.activeRoutes(at(6_000), 2)).map(key)).toEqual(["a/pending", "a/open"]);
+      await s.saveRoute(sampleRoute({ routeKey: "pending", paused: true }));
+      expect((await s.activeRoutes(at(6_000), 2)).map(key)).toEqual(["a/open", "b/pending"]);
     });
 
     it("counts events waiting to be classified, across tenants", async () => {

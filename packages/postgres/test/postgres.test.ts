@@ -1,9 +1,9 @@
-import { OpenInboxError } from "@open-inbox/core";
+import { callbackRuntime, OpenInboxError } from "@open-inbox/core";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { incoming, ManualClock } from "../../../testing/conformance/src/index.js";
 import { migrate, postgres } from "../src/index.js";
-import { databaseUrl, freshSchema, pool } from "./helpers.js";
+import { databaseUrl, freshSchema, pool, schemaName } from "./helpers.js";
 import { make } from "./make.js";
 
 describe("postgres options", () => {
@@ -20,9 +20,10 @@ describe("postgres options", () => {
 
 describe.skipIf(!databaseUrl)("postgres", () => {
   it("migrates once, however many processes run it", async () => {
-    const db = pool();
-    const schema = await freshSchema(db);
-    expect(await Promise.all([migrate(db, { schema }), migrate(pool(), { schema })])).toEqual([[], []]);
+    const schema = schemaName();
+    const runs = await Promise.all([1, 2, 3, 4, 5].map(() => migrate(pool(1), { schema })));
+    expect(runs.flat()).toEqual([1]);
+    expect(await migrate(pool(1), { schema })).toEqual([]);
   });
 
   it("runs a whole drain on one connection, so the route lock can't starve the pool", async () => {
@@ -35,5 +36,43 @@ describe.skipIf(!databaseUrl)("postgres", () => {
     await inbox.process();
     expect(await inbox.drain({ routeKey: "ENG-1" })).toEqual({ status: "idle", delivered: 1 });
     expect(deliveries).toHaveLength(1);
+  });
+
+  it("records webhooks while every route lock is busy delivering", async () => {
+    const db = pool(3);
+    const schema = await freshSchema(db);
+    let release: () => void = () => {};
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { inbox } = make(postgres(db, { schema }), new ManualClock(), {
+      autoDrain: false,
+      runtime: callbackRuntime(() => blocked),
+    });
+    for (const id of ["a", "b", "c"]) {
+      await inbox.ingest(incoming(id, { subject: id, urgency: "high" }), { source: "test" });
+    }
+    await inbox.process();
+    const drains = ["a", "b", "c"].map((routeKey) => inbox.drain({ routeKey }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const recorded = await Promise.race([
+      inbox.ingest(incoming("d"), { source: "test" }).then(() => true),
+      new Promise((resolve) => setTimeout(() => resolve(false), 1_000)),
+    ]);
+    release();
+    expect(recorded).toBe(true);
+    expect((await Promise.all(drains)).map((r) => r.status)).toEqual(["idle", "idle", "idle"]);
+  });
+
+  it("stores text Postgres would refuse, with the bad characters replaced", async () => {
+    const db = pool();
+    const schema = await freshSchema(db);
+    const { inbox } = make(postgres(db, { schema }), new ManualClock(), { autoDrain: false });
+    const payload = { "k\u0000": "a\u0000b", emoji: "cut \ud83d" };
+    await inbox.ingest(incoming("a", { payload }), { source: "test" });
+    expect((await inbox.inspect()).events[0]?.payload).toEqual({
+      "k\ufffd": "a\ufffdb",
+      emoji: "cut \ufffd",
+    });
   });
 });

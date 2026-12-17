@@ -209,6 +209,7 @@ export function memoryStorage(): Storage {
         if (at <= now.getTime()) add(b.tenant, b.routeKey, at);
       }
       return [...due.values()]
+        .filter((r) => !routes.get(k(r.tenant, r.routeKey))?.paused)
         .sort((a, b) => a.at - b.at)
         .slice(0, limit)
         .map(({ tenant, routeKey }) => ({ tenant, routeKey }));

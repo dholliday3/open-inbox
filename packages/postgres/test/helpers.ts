@@ -15,10 +15,16 @@ export function pool(max = 4): pg.Pool {
   return p;
 }
 
-/** A fresh, migrated schema with a random name; dropped when the file's tests finish. */
-export async function freshSchema(db: pg.Pool): Promise<string> {
+/** A schema name no test has used; dropped when the file's tests finish. */
+export function schemaName(): string {
   const schema = `oi_test_${randomBytes(5).toString("hex")}`;
   schemas.push(schema);
+  return schema;
+}
+
+/** A fresh, migrated schema with a random name; dropped when the file's tests finish. */
+export async function freshSchema(db: pg.Pool): Promise<string> {
+  const schema = schemaName();
   await migrate(db, { schema });
   return schema;
 }
