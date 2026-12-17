@@ -42,7 +42,7 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 | `batch.maxWaitMs` | measured | Deliver even if events keep arriving |
 | `batch.maxEvents` | measured | Split a batch bigger than this |
 | `retry` | 5 attempts with backoff (Connie's outbox engine) | For delivery and dispatch |
-| `spend.turnsPerRoutePerHour`, `spend.turnsPerSourcePerHour` | measured | Hold and later batch events beyond these |
+| `spend.turnsPerRoutePerHour`, `spend.turnsPerSourcePerHour` | measured | Hold and later batch events beyond these. The source budget spans routes, so batches are counted under a per-tenant spend lock while it is set |
 | `tenancy` | off | `{ from: (req) => tenantId }` to turn it on |
 | `retention.payloadDays` | open question in PLAN | How long payloads are kept; metadata is kept longer |
 | `production` | **required** | Refuses `allowUnsigned` when true |

@@ -172,6 +172,8 @@ export interface Storage {
   advanceSubjectVersion(tenant: string, source: string, subject: string, version: string): Promise<boolean>;
   /** Runs `fn` holding the route key's lock, or returns `acquired: false` at once if another drain holds it. */
   withRouteLock<T>(tenant: string, routeKey: string, fn: () => Promise<T>): Promise<LockResult<T>>;
+  /** Runs `fn` holding the tenant's spend lock, waiting for it if another drain holds it. */
+  withSpendLock<T>(tenant: string, fn: () => Promise<T>): Promise<T>;
   /** Events in `pending` for one route. */
   pendingEvents(tenant: string, routeKey: string): Promise<InboxEvent[]>;
   /** The route's batch that is `delivering` or `failed`, if any. There is at most one. */
