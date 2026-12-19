@@ -53,11 +53,24 @@
     }
   },
   "scripts": {
-    "build:extension": "eve extension build"
+    "build:extension": "eve extension build",
+    "prepublishOnly": "pnpm -w run build"
   },
   "peerDependenciesMeta": {
     "@types/pg": {
       "optional": true
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dholliday3/open-inbox.git",
+    "directory": "packages/eve"
+  },
+  "homepage": "https://github.com/dholliday3/open-inbox#readme",
+  "bugs": {
+    "url": "https://github.com/dholliday3/open-inbox/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
