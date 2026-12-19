@@ -3,7 +3,10 @@ import type { InboxEvent, JsonValue, Urgency } from "./types.js";
 export type RuleAction = "deliver" | "keep" | "drop";
 
 type Scalar = string | number | boolean | null;
-/** A value to match: a scalar, a list (any of), or a string ending in `*` (prefix). */
+/**
+ * A value to match: a scalar, a list (any of), a string ending in `*` (prefix), or a string that starts and ends
+ * with `*` (contains). A path through a list matches if any item does.
+ */
 export type MatchValue = Scalar | Scalar[];
 
 /**
@@ -24,6 +27,57 @@ export interface Rule {
   /** Overrides the route key for events this rule delivers. */
   routeKey?: string | ((event: InboxEvent) => string);
   urgency?: Urgency;
+}
+
+/**
+ * A rule kept in storage and changed at runtime: plain data, so no functions. Stored rules run after the rules in
+ * code, in `position` order, so code rules are the guards a runtime change can't get past.
+ */
+export interface StoredRule {
+  name: string;
+  match: RuleMatch;
+  then: RuleAction;
+  routeKey?: string;
+  urgency?: Urgency;
+  /** Lower runs first. Ties go by name. */
+  position: number;
+}
+
+/** unmeasured: far above any rule we've written, and small enough to read on every classify pass. */
+const MAX_STORED_RULE_BYTES = 16_384;
+const MAX_MATCH_DEPTH = 32;
+
+function depth(value: unknown, level = 0): number {
+  if (level > MAX_MATCH_DEPTH || typeof value !== "object" || value === null) return level;
+  return Math.max(level, ...Object.values(value).map((v) => depth(v, level + 1)));
+}
+
+/** Problems with a stored rule, each as a field path. Empty when it's fine. */
+export function storedRuleProblems(rule: unknown): string[] {
+  if (typeof rule !== "object" || rule === null) return ["rule"];
+  const r = rule as Record<string, unknown>;
+  const problems = ruleProblems(r, 0).map((p) => p.replace(/^rules\[0\]/, "rule"));
+  if (typeof r.match === "function") problems.push("rule.match");
+  if (typeof r.routeKey === "function") problems.push("rule.routeKey");
+  if (r.tenant !== undefined) problems.push("rule.tenant");
+  if (
+    typeof r.position !== "number" ||
+    !Number.isInteger(r.position) ||
+    Math.abs(r.position) > 2_147_483_647
+  ) {
+    problems.push("rule.position");
+  }
+  if (problems.length === 0) {
+    const size = JSON.stringify(r).length;
+    if (size > MAX_STORED_RULE_BYTES) problems.push("rule (over 16 KB)");
+    if (depth(r.match) > MAX_MATCH_DEPTH) problems.push("rule.match (nested too deep)");
+  }
+  if (typeof r.name === "string" && r.name.length > 200) problems.push("rule.name");
+  for (const key of Object.keys(r)) {
+    if (!["name", "match", "then", "routeKey", "urgency", "position"].includes(key))
+      problems.push(`rule.${key}`);
+  }
+  return problems;
 }
 
 export interface RuleOutcome {
@@ -78,7 +132,8 @@ function flatten(match: RuleMatch, prefix = ""): Record<string, unknown> {
 }
 
 function isScalar(value: unknown): value is Scalar {
-  return value === null || ["string", "number", "boolean"].includes(typeof value);
+  if (typeof value === "number") return Number.isFinite(value);
+  return value === null || ["string", "boolean"].includes(typeof value);
 }
 
 function isMatchValue(value: unknown): value is MatchValue {
@@ -98,17 +153,25 @@ function lookup(event: InboxEvent, path: string): JsonValue | undefined {
     default:
       return (event as unknown as Record<string, JsonValue>)[top ?? ""];
   }
-  for (const part of rest) {
-    if (typeof value !== "object" || value === null) return undefined;
-    value = (value as Record<string, unknown>)[part];
-  }
+  for (const part of rest) value = step(value, part);
   return value as JsonValue | undefined;
+}
+
+/** One path step. A number indexes a list; any other step through a list takes every item's field. */
+function step(value: unknown, part: string): unknown {
+  if (Array.isArray(value) && !/^\d+$/.test(part) && part !== "length") {
+    const items = value.map((item) => step(item, part)).filter((item) => item !== undefined);
+    return items.length === 0 ? undefined : items.flat();
+  }
+  if (typeof value !== "object" || value === null) return undefined;
+  return (value as Record<string, unknown>)[part];
 }
 
 function matchOne(actual: JsonValue | undefined, expected: Scalar): boolean {
   if (actual === undefined) return false;
   if (Array.isArray(actual)) return actual.some((item) => matchOne(item, expected));
   if (typeof expected === "string" && expected.endsWith("*") && typeof actual === "string") {
+    if (expected.length > 2 && expected.startsWith("*")) return actual.includes(expected.slice(1, -1));
     return actual.startsWith(expected.slice(0, -1));
   }
   return actual === expected;

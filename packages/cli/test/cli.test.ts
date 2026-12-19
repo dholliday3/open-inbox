@@ -25,6 +25,14 @@ describe("open-inbox CLI arguments", () => {
     [["replay"], { DATABASE_URL: "postgres://x" }, "Name the events to replay"],
     [["replay", "--evnt", "a"], { DATABASE_URL: "postgres://x" }, "Unknown option '--evnt'"],
     [["purge"], {}, 'Unknown command "purge"'],
+    [["rules"], {}, "Use rules list, rules set or rules remove"],
+    [["rules", "set", "{nope"], { DATABASE_URL: "postgres://x" }, "isn't valid JSON"],
+    [
+      ["rules", "set", '{"name":"x","match":{},"then":"wake","position":0}'],
+      { DATABASE_URL: "postgres://x" },
+      "rule.then",
+    ],
+    [["rules", "remove"], { DATABASE_URL: "postgres://x" }, "Name the rule to remove"],
   ])("%j refuses before touching the database", async (argv, env, message) => {
     const { io, err } = capture();
     expect(await main(argv, io, env)).toBe(2);
@@ -191,5 +199,29 @@ describe.skipIf(!databaseUrl)("open-inbox CLI on Postgres", () => {
     ).toBe(1);
     expect(err).toEqual([`${fresh?.id}: still received, so it wasn't replayed; it finishes on its own.`]);
     await settle();
+  });
+});
+
+describe.skipIf(!databaseUrl)("open-inbox rules on Postgres", () => {
+  it("sets, lists and removes a stored rule", async () => {
+    const schema = `oi_cli_${randomUUID().replaceAll("-", "").slice(0, 10)}`;
+    const env = { DATABASE_URL: databaseUrl };
+    const { io, out, err } = capture();
+    expect(await main(["migrate", "--schema", schema], io, env)).toBe(0);
+    const rule = {
+      name: "mentions",
+      position: 0,
+      match: { "payload.data.body": "*@agent*" },
+      then: "deliver",
+    };
+    expect(await main(["rules", "set", "--schema", schema, JSON.stringify(rule)], io, env)).toBe(0);
+    expect(await main(["rules", "list", "--schema", schema], io, env)).toBe(0);
+    expect(JSON.parse(out.at(-1) as string)).toEqual([rule]);
+    expect(await main(["rules", "remove", "--schema", schema, "--name", "mentions"], io, env)).toBe(0);
+    expect(await main(["rules", "remove", "--schema", schema, "--name", "mentions"], io, env)).toBe(1);
+    expect(err.at(-1)).toContain("No stored rule named mentions");
+    const admin = new pg.Pool({ connectionString: databaseUrl, max: 1 });
+    await admin.query(`drop schema "${schema}" cascade`);
+    await admin.end();
   });
 });
