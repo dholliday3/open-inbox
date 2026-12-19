@@ -31,7 +31,7 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 
 | Option | Default | What it does |
 |---|---|---|
-| `storage` | **required** | `postgres(pool, { schema })` (create the tables with `migrate(pool, { schema })`; each running drain holds one pool connection, and `maxLocks`, default the pool size less 2, caps how many, so webhooks always get a connection), `memoryStorage()`, or your own `Storage` |
+| `storage` | **required** | `postgres(pool, { schema, lockLeaseMs })` (create the tables with `migrate(pool, { schema })`; route locks are lease rows, so any pooler works and a delivery holds no connection), `memoryStorage()`, or your own `Storage` |
 | `sources` | **required** | Source packs, each with its own secrets and options |
 | `runtime` | **required** | `eveRuntime(...)` or `callbackRuntime(fn)` |
 | `rules` | `[]` | Ordered rules; first match wins |
@@ -53,6 +53,7 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 | `enrichTimeoutMs` | 10 s, unmeasured | A slower `enrich` fails, and classify retries the event |
 | `deliveryTimeoutMs` | 60 s, unmeasured | A slower delivery is treated as failed and retried with the same batch id |
 | `autoDrain` | `true` | Classify and drain in the same process after `handle` acknowledges. With `false`, only `process`, `drain` and `sweep` do work |
+| `serverless` | `false` | For hosts that freeze a function after it responds (Vercel). `handle` waits out the settle window inside the request's `waitUntil` instead of arming timers; a route still settling after `maxWaitMs + settleMs` goes to the sweep |
 | `clock`, `ids`, `logger` | system clock, random ids, silent | For tests and logging |
 
 ### Source packs

@@ -28,7 +28,7 @@ It plugs into eve first and works with any runtime through a callback. It needs 
 **In:**
 - Source packs: `linear`, `resend-inbound`, `posthog`, `standard-webhooks` and `timer`.
 - The ledger, rules, triage hook, routing, batching, retries, the dead letter, and the spend guard.
-- The Postgres engine: advisory locks, wake, and sweep.
+- The Postgres engine: lease-row route locks, wake, and sweep.
 - The eve adapter (a custom channel, delivery to sessions, the sweep as an eve schedule), plus a callback adapter.
 - The outbox: tool, policies, and dispatchers for Slack, Resend email and webhooks.
 - Optional tenancy.
@@ -50,7 +50,7 @@ It plugs into eve first and works with any runtime through a callback. It needs 
 ```
 packages/core        event schema, ledger operations, rules, routing, batching,
                      the Storage/Engine/RuntimeAdapter/SourcePack interfaces, in-memory storage
-packages/postgres    Postgres storage: migrations, advisory locks, the claim queue
+packages/postgres    Postgres storage: migrations, lease-row locks, the claim queue
 packages/sources     linear, resend-inbound, posthog, standard-webhooks, timer
 packages/eve         eve custom channel, delivery to sessions, sweep schedule, outbox tool
 packages/outbox      the outbox: policies, OutboxStorage, dispatchers for slack, resend, webhook

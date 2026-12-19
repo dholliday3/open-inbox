@@ -178,6 +178,8 @@ export function openInbox(options: InboxOptions): Inbox {
   const inflight = new Set<Promise<unknown>>();
   const timers = new Map<string, { at: number; cancel: () => void }>();
   const dirty = new Set<string>();
+  const sleepers = new Set<() => void>();
+  let warnedNoWaitUntil = false;
   let classifyTimer: { at: number; cancel: () => void } | undefined;
   let closed = false;
 
@@ -209,7 +211,8 @@ export function openInbox(options: InboxOptions): Inbox {
   }
 
   function scheduleDrain(ref: RouteRef, at: Date): void {
-    if (!o.autoDrain || closed) return;
+    // Serverless: a timer would freeze with the function. `settle` waits inside the request instead.
+    if (!o.autoDrain || o.serverless || closed) return;
     const id = routeId(ref.tenant, ref.routeKey);
     const existing = timers.get(id);
     if (existing && existing.at <= at.getTime()) return;
@@ -225,7 +228,7 @@ export function openInbox(options: InboxOptions): Inbox {
   }
 
   function scheduleClassify(at: Date): void {
-    if (!o.autoDrain || closed) return;
+    if (!o.autoDrain || o.serverless || closed) return;
     if (classifyTimer && classifyTimer.at <= at.getTime()) return;
     classifyTimer?.cancel();
     const cancel = clock.setTimer(
@@ -513,7 +516,39 @@ export function openInbox(options: InboxOptions): Inbox {
 
   async function work(ids?: string[]): Promise<void> {
     const { routes } = await processEvents(ids ? { ids, limit: ids.length } : {});
-    for (const route of routes) await drain(route);
+    if (o.serverless) await Promise.all(routes.map(settle));
+    else for (const route of routes) await drain(route);
+  }
+
+  /** A wait that `close` ends early. */
+  function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const wake = () => {
+        sleepers.delete(wake);
+        cancel();
+        resolve();
+      };
+      const cancel = clock.setTimer(wake, ms);
+      sleepers.add(wake);
+    });
+  }
+
+  /** Drains until the route has nothing due, waiting out settle windows and busy drains in this call. */
+  async function settle(ref: RouteRef): Promise<DrainResult> {
+    const deadline = clock.now().getTime() + o.batch.maxWaitMs + o.batch.settleMs;
+    for (;;) {
+      const result = await drain(ref);
+      const now = clock.now().getTime();
+      // A busy route is tried again after one settle window: its holder may have missed our events.
+      const until =
+        result.status === "busy"
+          ? now + o.batch.settleMs
+          : result.status === "settling" || result.status === "held" || result.status === "retrying"
+            ? result.until.getTime()
+            : undefined;
+      if (until === undefined || until > deadline || closed) return result;
+      await sleep(Math.max(0, until - now));
+    }
   }
 
   /** Delivers one batch. Returns its outcome. */
@@ -817,7 +852,11 @@ export function openInbox(options: InboxOptions): Inbox {
       const result = await ingest(incoming, { source: pack.name, tenant });
       if (o.autoDrain && result.accepted.length > 0 && !closed) {
         const background = track(work(result.accepted.map((e) => e.id)));
-        opts.waitUntil?.(background);
+        if (opts.waitUntil) opts.waitUntil(background);
+        else if (o.serverless && !warnedNoWaitUntil) {
+          warnedNoWaitUntil = true;
+          logger.warn("serverless is on but handle got no waitUntil; batches may wait for the sweep", {});
+        }
       }
       return json(200, { accepted: result.accepted.length, duplicates: result.duplicates.length });
     } catch (error) {
@@ -872,6 +911,7 @@ export function openInbox(options: InboxOptions): Inbox {
       closed = true;
       for (const timer of timers.values()) timer.cancel();
       timers.clear();
+      for (const wake of [...sleepers]) wake();
       classifyTimer?.cancel();
       while (inflight.size > 0) await Promise.all([...inflight]);
     },

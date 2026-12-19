@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import {
   type Actor,
   type Batch,
@@ -13,6 +14,7 @@ import {
   type InboxEvent,
   type JsonObject,
   type LockResult,
+  OpenInboxError,
   type Route,
   type RouteRef,
   type Storage,
@@ -26,10 +28,11 @@ export interface PostgresOptions {
   /** The schema holding open-inbox's tables. Default `open_inbox`. Create it with `migrate`. */
   schema?: string;
   /**
-   * Most route locks held at once; each holds a pooled connection for a whole delivery. Further drains wait
-   * without a connection, so webhooks can still record events. Default: the pool's size less 2, at least 1.
+   * How long a route lock lasts without renewal. The holder renews it every third of this while it drains, so
+   * this is only how long a route stays busy after its holder dies. Default 30 s (the outbox's lock lease),
+   * unmeasured. At least 100 ms.
    */
-  maxLocks?: number;
+  lockLeaseMs?: number;
 }
 
 type Query = <R extends QueryResultRow>(text: string, values?: unknown[]) => Promise<QueryResult<R>>;
@@ -176,29 +179,20 @@ const BATCH_TO_EVENT: Record<BatchStatus, EventStatus> = {
 };
 
 /**
- * Storage on Postgres. Create the tables first with `migrate(pool, { schema })`. A route lock holds one
- * connection from `pool` for the whole drain, so give the pool at least as many connections as drains you
- * run at once, plus a few.
+ * Storage on Postgres. Create the tables first with `migrate(pool, { schema })`. Route locks are lease rows and
+ * the spend lock lives inside one transaction, so a transaction-mode pooler (Neon's `-pooler` URL, Supabase on
+ * port 6543, PgBouncer) works, and no connection is held while a batch is delivered.
  */
 export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
   const schema = checkSchemaName(options.schema ?? DEFAULT_SCHEMA);
   const s = quote(schema);
   const held = new AsyncLocalStorage<Held>();
-  const maxLocks = options.maxLocks ?? Math.max(1, (pool.options.max ?? 10) - 2);
-  let locksHeld = 0;
-  const waiting: Array<() => void> = [];
-  const takeSlot = async () => {
-    if (locksHeld < maxLocks) {
-      locksHeld += 1;
-      return;
-    }
-    await new Promise<void>((resolve) => waiting.push(resolve));
-  };
-  const freeSlot = () => {
-    const next = waiting.shift();
-    if (next) next();
-    else locksHeld -= 1;
-  };
+  const lockLeaseMs = options.lockLeaseMs ?? 30_000;
+  if (!Number.isInteger(lockLeaseMs) || lockLeaseMs < 100) {
+    throw new OpenInboxError("config_error", "lockLeaseMs must be a whole number of ms, at least 100.", [
+      "lockLeaseMs",
+    ]);
+  }
 
   const queryOn =
     (client: Pool | PoolClient): Query =>
@@ -231,7 +225,8 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
 
   async function tx<T>(work: (q: Query) => Promise<T>): Promise<T> {
     const h = held.getStore();
-    if (h?.open) return onHeld(h, () => transaction(h.client, work));
+    // Inside the spend lock's transaction already: one more begin would commit it early.
+    if (h?.open) return onHeld(h, () => work(queryOn(h.client)));
     const client = await pool.connect();
     try {
       return await transaction(client, work);
@@ -239,9 +234,6 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
       client.release();
     }
   }
-
-  const lockKey = (tenant: string, routeKey: string) =>
-    JSON.stringify(["open-inbox", schema, tenant, routeKey]);
 
   return {
     async insertEvent(event) {
@@ -363,74 +355,55 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
     },
 
     async withRouteLock<T>(tenant: string, routeKey: string, fn: () => Promise<T>): Promise<LockResult<T>> {
-      // A 64-bit hash of schema, tenant and route key: a collision only makes two routes take turns.
-      await takeSlot();
-      let client: PoolClient;
+      const holder = randomUUID();
+      const key = [tenant, routeKey, holder, lockLeaseMs];
+      const { rowCount } = await pool.query(
+        `insert into ${s}.route_locks as l (tenant, route_key, holder, lease_until)
+         values ($1, $2, $3, now() + $4 * interval '1 millisecond')
+         on conflict (tenant, route_key) do update
+           set holder = excluded.holder, lease_until = excluded.lease_until
+           where l.lease_until <= now()`,
+        key,
+      );
+      if (rowCount !== 1) return { acquired: false };
+      const renew = setInterval(
+        () => {
+          pool
+            .query(
+              `update ${s}.route_locks set lease_until = now() + $4 * interval '1 millisecond'
+               where tenant = $1 and route_key = $2 and holder = $3`,
+              key,
+            )
+            .catch(() => {});
+        },
+        Math.floor(lockLeaseMs / 3),
+      );
+      renew.unref();
       try {
-        client = await pool.connect();
-      } catch (error) {
-        freeSlot();
-        throw error;
-      }
-      let lost: Error | undefined;
-      const onError = (error: Error) => {
-        lost = error;
-      };
-      client.on("error", onError);
-      const key = lockKey(tenant, routeKey);
-      let locked = false;
-      try {
-        const { rows } = await client
-          .query<{ ok: boolean }>("select pg_try_advisory_lock(hashtextextended($1, 0)) as ok", [key])
-          .catch((error: Error) => {
-            lost = error;
-            throw error;
-          });
-        locked = rows[0]?.ok === true;
-        if (!locked) return { acquired: false };
-        const h: Held = { client, open: true, queue: Promise.resolve() };
-        try {
-          return { acquired: true, value: await held.run(h, fn) };
-        } finally {
-          let last: Promise<unknown>;
-          do {
-            last = h.queue;
-            await last;
-          } while (last !== h.queue);
-          h.open = false;
-        }
+        return { acquired: true, value: await fn() };
       } finally {
-        if (locked && !lost) {
-          await client
-            .query("select pg_advisory_unlock(hashtextextended($1, 0))", [key])
-            .catch((error: Error) => {
-              lost = error;
-            });
-        }
-        client.off("error", onError);
-        client.release(lost ?? false);
-        freeSlot();
+        clearInterval(renew);
+        await pool
+          .query(
+            `delete from ${s}.route_locks where tenant = $1 and route_key = $2 and holder = $3`,
+            key.slice(0, 3),
+          )
+          .catch(() => {});
       }
     },
 
     async withSpendLock<T>(tenant: string, fn: () => Promise<T>): Promise<T> {
       const key = JSON.stringify(["open-inbox-spend", schema, tenant]);
-      const h = held.getStore();
-      if (h?.open) {
-        await query("select pg_advisory_lock(hashtextextended($1, 0))", [key]);
-        try {
-          return await fn();
-        } finally {
-          await query("select pg_advisory_unlock(hashtextextended($1, 0))", [key]);
-        }
-      }
+      // A transaction-scoped lock: poolers keep a transaction on one server connection, so this holds behind them.
       const client = await pool.connect();
       let lost: Error | undefined;
       try {
-        await client.query("select pg_advisory_lock(hashtextextended($1, 0))", [key]);
+        await client.query("begin");
+        await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
         const own: Held = { client, open: true, queue: Promise.resolve() };
+        let value: T;
         try {
-          return await held.run(own, fn);
+          value = await held.run(own, fn);
         } finally {
           let last: Promise<unknown>;
           do {
@@ -438,12 +411,14 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
             await last;
           } while (last !== own.queue);
           own.open = false;
-          await client
-            .query("select pg_advisory_unlock(hashtextextended($1, 0))", [key])
-            .catch((error: Error) => {
-              lost = error;
-            });
         }
+        await client.query("commit");
+        return value;
+      } catch (error) {
+        await client.query("rollback").catch((e: Error) => {
+          lost = e;
+        });
+        throw error;
       } finally {
         client.release(lost ?? false);
       }
