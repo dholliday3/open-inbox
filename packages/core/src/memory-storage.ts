@@ -170,7 +170,7 @@ export function memoryStorage(): Storage {
 
     async settleBatch(tenant, batchId, patch: BatchPatch) {
       const batch = batches.get(batchId);
-      if (!batch || batch.tenant !== tenant) return;
+      if (!batch || batch.tenant !== tenant || batch.status === "delivered") return;
       Object.assign(batch, copy(patch));
       for (const id of batch.eventIds) {
         const event = eventIn(tenant, id);

@@ -225,8 +225,20 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
 
   async function tx<T>(work: (q: Query) => Promise<T>): Promise<T> {
     const h = held.getStore();
-    // Inside the spend lock's transaction already: one more begin would commit it early.
-    if (h?.open) return onHeld(h, () => work(queryOn(h.client)));
+    // Inside the spend lock's transaction already: a savepoint, since one more begin would commit it early.
+    if (h?.open) {
+      return onHeld(h, async () => {
+        await h.client.query("savepoint open_inbox_tx");
+        try {
+          const result = await work(queryOn(h.client));
+          await h.client.query("release savepoint open_inbox_tx");
+          return result;
+        } catch (error) {
+          await h.client.query("rollback to savepoint open_inbox_tx").catch(() => {});
+          throw error;
+        }
+      });
+    }
     const client = await pool.connect();
     try {
       return await transaction(client, work);
@@ -412,7 +424,9 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
           } while (last !== own.queue);
           own.open = false;
         }
-        await client.query("commit");
+        // An aborted transaction answers `commit` with ROLLBACK and no error.
+        const done = await client.query("commit");
+        if (done.command !== "COMMIT") throw new Error("open-inbox's spend lock transaction rolled back");
         return value;
       } catch (error) {
         await client.query("rollback").catch((e: Error) => {
@@ -476,7 +490,7 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
         const { rows } = await q<{ event_ids: string[] }>(
           `update ${s}.batches
            set status = $3, attempts = $4, next_attempt_at = $5, delivered_at = $6, error = $7, session_id = $8
-           where tenant = $1 and id = $2 returning event_ids`,
+           where tenant = $1 and id = $2 and status <> 'delivered' returning event_ids`,
           [
             tenant,
             batchId,

@@ -367,6 +367,11 @@ export function storageConformance(
       expect(await s.openBatch("a", "r")).toBeNull();
       expect(await s.listBatches({ tenant: "a" })).toEqual([{ ...batch, ...delivered }]);
       expect((await s.getEvents("a", [a.id]))[0]?.status).toBe("delivered");
+
+      // A drain whose lock ran out can't undo the delivery.
+      await s.settleBatch("a", batch.id, outcome(batch, { status: "dead", attempts: 3, error: "late" }));
+      expect(await s.listBatches({ tenant: "a" })).toEqual([{ ...batch, ...delivered }]);
+      expect((await s.getEvents("a", [a.id]))[0]?.status).toBe("delivered");
     });
 
     it("lists one route's pending events in time order", async () => {

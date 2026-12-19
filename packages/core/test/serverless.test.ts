@@ -127,3 +127,25 @@ describe("serverless", () => {
     expect(() => host({ serverless: "yes" as never })).toThrow(/serverless/);
   });
 });
+
+describe("serverless edge cases", () => {
+  it("doesn't spin on a busy route when settleMs is 0", async () => {
+    const storage = memoryStorage();
+    let attempts = 0;
+    const lock = storage.withRouteLock.bind(storage);
+    storage.withRouteLock = async (t, k, fn) => {
+      attempts += 1;
+      return attempts <= 3 ? { acquired: false } : lock(t, k, fn);
+    };
+    const { inbox, invoke, delivered } = host(
+      { serverless: true, batch: { settleMs: 0, maxWaitMs: 1_000, maxEvents: 10 } },
+      storage,
+    );
+    const started = Date.now();
+    await invoke([{ id: "a", subject: "ENG-1" }]);
+    await inbox.close();
+    expect(delivered()).toEqual(["a"]);
+    expect(attempts).toBe(4);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+  });
+});

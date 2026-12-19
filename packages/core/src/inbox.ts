@@ -171,6 +171,9 @@ function reasonCategory(reason: string | null): string | null {
   return reason === null ? null : (reason.split(":")[0] ?? null);
 }
 
+/** unmeasured: keeps a busy route's waiters from spinning when `settleMs` is 0. */
+const BUSY_RETRY_MS = 100;
+
 export function openInbox(options: InboxOptions): Inbox {
   const o: ResolvedOptions = resolveOptions(options);
   const { storage, clock, logger } = o;
@@ -516,8 +519,13 @@ export function openInbox(options: InboxOptions): Inbox {
 
   async function work(ids?: string[]): Promise<void> {
     const { routes } = await processEvents(ids ? { ids, limit: ids.length } : {});
-    if (o.serverless) await Promise.all(routes.map(settle));
-    else for (const route of routes) await drain(route);
+    if (o.serverless) {
+      // Every route's loop finishes inside waitUntil, even when another one fails.
+      const results = await Promise.allSettled(routes.map(settle));
+      for (const r of results) {
+        if (r.status === "rejected") logger.error("drain failed", { error: errorName(r.reason) });
+      }
+    } else for (const route of routes) await drain(route);
   }
 
   /** A wait that `close` ends early. */
@@ -539,15 +547,16 @@ export function openInbox(options: InboxOptions): Inbox {
     for (;;) {
       const result = await drain(ref);
       const now = clock.now().getTime();
-      // A busy route is tried again after one settle window: its holder may have missed our events.
+      // A busy route is tried again after one settle window (at least BUSY_RETRY_MS): its holder may have missed our events.
       const until =
         result.status === "busy"
-          ? now + o.batch.settleMs
+          ? now + Math.max(o.batch.settleMs, BUSY_RETRY_MS)
           : result.status === "settling" || result.status === "held" || result.status === "retrying"
             ? result.until.getTime()
             : undefined;
       if (until === undefined || until > deadline || closed) return result;
       await sleep(Math.max(0, until - now));
+      if (closed) return result;
     }
   }
 

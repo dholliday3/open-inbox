@@ -186,7 +186,10 @@ export interface Storage {
   openBatch(tenant: string, routeKey: string): Promise<Batch | null>;
   /** Saves the batch and moves its events that are still `pending` to `delivering`. */
   createBatch(batch: Batch): Promise<void>;
-  /** Saves the batch's outcome and gives the events still in this batch the same status. */
+  /**
+   * Saves the batch's outcome and gives the events still in this batch the same status. A delivered batch is
+   * final: a later patch from a drain whose lock ran out does nothing.
+   */
   settleBatch(tenant: string, batchId: string, patch: BatchPatch): Promise<void>;
   getRoute(tenant: string, routeKey: string): Promise<Route | null>;
   saveRoute(route: Route): Promise<void>;
