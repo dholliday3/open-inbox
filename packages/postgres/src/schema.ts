@@ -181,6 +181,20 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
       );
     `,
   },
+  {
+    version: 4,
+    name: "stored rules",
+    sql: `
+      create table $s.rules (
+        tenant text not null,
+        name text not null,
+        position integer not null,
+        rule jsonb not null,
+        updated_at timestamptz not null default now(),
+        primary key (tenant, name)
+      );
+    `,
+  },
 ];
 
 /**

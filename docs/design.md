@@ -84,7 +84,7 @@ source ──► handler ──► ledger ──► rules ──► triage ─�
    - acknowledge at once, then wake the drain for its route key.
 
    Anything slow, such as fetching an email body, happens in the drain, never in the handler.
-2. **Rules.** They run in the drain, in order: first match wins, and the default comes from config. A `drop` or `keep` is recorded with the rule's name, so the log says why.
+2. **Rules.** They run in the drain, in order: first match wins, and the default comes from config. Rules in code come first, then rules stored in Postgres, which change without a deploy. A `drop` or `keep` is recorded with the rule's name, so the log says why.
 3. **Triage.** Only for events still marked `deliver`, and only if a triage function is configured. It's one small model call, never a full turn. Its answer and reason go in the ledger.
 4. **Route.** The route key comes from the rule, else from the source pack's default.
 5. **Batch.** The drain takes the route key's lock, reads every pending event for it, and delivers them together. The batching window waits for a burst to settle, with a maximum wait so a steady stream still delivers.

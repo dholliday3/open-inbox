@@ -6,6 +6,8 @@ import {
   type InboxEvent,
   inspectLedger,
   OpenInboxError,
+  type StoredRule,
+  storedRuleProblems,
 } from "@open-inbox/core";
 import { migrate as migrateSchema, postgres } from "@open-inbox/postgres";
 import pg from "pg";
@@ -23,6 +25,11 @@ const USAGE = `usage: open-inbox <command>
             [--event <id>]... [--limit 100] [--payload]
   replay    run rules and delivery again for events that finished (delivered, dropped, kept, dead...)
             [--tenant default] --event <id> [--event <id>]...
+  rules     the rules kept in Postgres, which run after the rules in code; a change applies to events
+            classified from then on, with no deploy
+              rules list   [--tenant default]
+              rules set    [--tenant default] '<rule as JSON>'   adds it, or replaces the rule with its name
+              rules remove [--tenant default] --name <name>
 
 Every command takes [--schema open_inbox] and connects with --url or DATABASE_URL.`;
 
@@ -61,6 +68,8 @@ export async function main(
         return await inspect(rest, io, env);
       case "replay":
         return await replay(rest, io, env);
+      case "rules":
+        return await rules(rest, io, env);
       case undefined:
       case "help":
       case "--help":
@@ -197,6 +206,59 @@ async function replay(args: string[], io: Io, env: Record<string, string | undef
       io.err(`${id}: still ${was}, so it wasn't replayed; it finishes on its own.`);
   }
   return count === ids.length ? 0 : 1;
+}
+
+async function rules(args: string[], io: Io, env: Record<string, string | undefined>): Promise<number> {
+  const [action, ...rest] = args;
+  const { values, positionals } = usage(() =>
+    parseArgs({
+      args: rest,
+      allowPositionals: action === "set",
+      options: { ...common, tenant: { type: "string" }, name: { type: "string" } },
+    }),
+  );
+  const tenant = values.tenant ?? DEFAULT_TENANT;
+  const storage = (pool: pg.Pool) => postgres(pool, schemaOption(values.schema));
+  switch (action) {
+    case "list": {
+      const found = await withPool(values, env, (pool) => storage(pool).listRules(tenant));
+      io.out(JSON.stringify(found, null, 2));
+      return 0;
+    }
+    case "set": {
+      if (positionals.length !== 1) throw new UsageError("Pass one rule as JSON, in quotes.");
+      let rule: unknown;
+      try {
+        rule = JSON.parse(positionals[0] as string);
+      } catch {
+        throw new UsageError("The rule isn't valid JSON.");
+      }
+      const problems = storedRuleProblems(rule);
+      if (problems.length > 0) {
+        throw new UsageError(
+          `The rule is invalid: ${problems.join(", ")}. It needs a name, a match object, then (deliver, keep or drop) and a whole-number position.`,
+        );
+      }
+      await withPool(values, env, (pool) => storage(pool).putRule(tenant, rule as StoredRule));
+      io.out(
+        `Saved rule ${(rule as StoredRule).name} for tenant ${tenant}. It applies to events classified from now on.`,
+      );
+      return 0;
+    }
+    case "remove": {
+      if (!values.name) throw new UsageError("Name the rule to remove with --name <name>.");
+      const name = values.name;
+      const removed = await withPool(values, env, (pool) => storage(pool).deleteRule(tenant, name));
+      if (!removed) {
+        io.err(`No stored rule named ${name} in tenant ${tenant}.`);
+        return 1;
+      }
+      io.out(`Removed rule ${name} from tenant ${tenant}.`);
+      return 0;
+    }
+    default:
+      throw new UsageError("Use rules list, rules set or rules remove.");
+  }
 }
 
 function schemaOption(schema: string | undefined): { schema?: string } {

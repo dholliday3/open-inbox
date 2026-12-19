@@ -119,6 +119,31 @@ export function storageConformance(
       expect((await s.insertEvent({ ...e, id: "other-source", source: "other" })).inserted).toBe(true);
     });
 
+    it("keeps stored rules per tenant, in position then name order, and replaces by name", async () => {
+      const s = await makeStorage();
+      const rule = (name: string, position: number, then: "deliver" | "drop" = "deliver") => ({
+        name,
+        position,
+        then,
+        match: { source: "linear", "payload.data.labels.name": ["dwight"] },
+      });
+      await s.putRule("a", rule("b-second", 1));
+      await s.putRule("a", rule("a-second", 1));
+      await s.putRule("a", rule("first", 0));
+      await s.putRule("b", rule("other-tenant", 0));
+      expect((await s.listRules("a")).map((r) => r.name)).toEqual(["first", "a-second", "b-second"]);
+      await s.putRule("a", rule("first", 5, "drop"));
+      expect(await s.listRules("a")).toEqual([
+        rule("a-second", 1),
+        rule("b-second", 1),
+        rule("first", 5, "drop"),
+      ]);
+      expect(await s.deleteRule("a", "first")).toBe(true);
+      expect(await s.deleteRule("a", "first")).toBe(false);
+      expect(await s.deleteRule("a", "other-tenant")).toBe(false);
+      expect((await s.listRules("b")).map((r) => r.name)).toEqual(["other-tenant"]);
+    });
+
     it("never reads or writes across tenants", async () => {
       const s = await makeStorage();
       const inBatch = sampleEvent({ routeKey: "r", status: "pending" });

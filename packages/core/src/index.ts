@@ -29,5 +29,7 @@ export {
   type RuleAction,
   type RuleMatch,
   type RuleOutcome,
+  type StoredRule,
+  storedRuleProblems,
 } from "./rules.js";
 export * from "./types.js";

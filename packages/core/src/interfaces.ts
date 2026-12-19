@@ -1,3 +1,4 @@
+import type { StoredRule } from "./rules.js";
 import type {
   Batch,
   BatchStatus,
@@ -176,6 +177,12 @@ export interface Storage {
   updateEvent(tenant: string, id: string, expect: EventExpectation, patch: EventPatch): Promise<boolean>;
   /** Records `version` for a subject. False if a greater version was already seen (the event is stale). */
   advanceSubjectVersion(tenant: string, source: string, subject: string, version: string): Promise<boolean>;
+  /** The tenant's stored rules, by `position` then name. */
+  listRules(tenant: string): Promise<StoredRule[]>;
+  /** Adds the rule, or replaces the one with its name. */
+  putRule(tenant: string, rule: StoredRule): Promise<void>;
+  /** Whether a rule by that name was there. */
+  deleteRule(tenant: string, name: string): Promise<boolean>;
   /** Runs `fn` holding the route key's lock, or returns `acquired: false` at once if another drain holds it. */
   withRouteLock<T>(tenant: string, routeKey: string, fn: () => Promise<T>): Promise<LockResult<T>>;
   /** Runs `fn` holding the tenant's spend lock, waiting for it if another drain holds it. */

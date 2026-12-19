@@ -34,7 +34,7 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 | `storage` | **required** | `postgres(pool, { schema, lockLeaseMs })` (create the tables with `migrate(pool, { schema })`; route locks are lease rows, so any pooler works and a delivery holds no connection), `memoryStorage()`, or your own `Storage` |
 | `sources` | **required** | Source packs, each with its own secrets and options |
 | `runtime` | **required** | `eveRuntime(...)` or `callbackRuntime(fn)` |
-| `rules` | `[]` | Ordered rules; first match wins |
+| `rules` | `[]` | Ordered rules in code; first match wins. Stored rules (below) run after them |
 | `defaultAction` | `"keep"` | What happens to an event no rule matches: `"deliver"`, `"keep"` or `"drop"`. "Keep" records it without a turn, which is the start-quiet default |
 | `triage` | none | `(event, ctx) → { action: "deliver" \| "ignore", urgency?, reason }`. Unsure must return `deliver` |
 | `routeKey` | the source pack's default | `(event) → string`. A rule can override it per event |
@@ -67,6 +67,17 @@ Each pack comes from `@open-inbox/sources` or its subpath (`/linear`, `/resend-i
 | `posthog` | `secret`; `signing` `"header"` (the secret in a header you add to the destination) or `"standard-webhooks"` (`secret` is a `whsec_...`); `header` `x-posthog-secret` (our name: PostHog documents no signing of its own); `routeKey` `posthog:<event>`; `trust` `"untrusted"` (raise to `"internal"` only for a destination that sends your own alerts, since a project's events can come from anyone's browser); `maxSkewMs` 300,000 |
 | `standardWebhooks` | `name` **required**; `secret` (`whsec_...`); `toEvent` (may lower trust, never raise it); `trust` `"untrusted"`; `routeKey`; `maxSkewMs` 300,000 |
 | `timer` | `name` `timer`; `routeKey`. Refuses HTTP; build events with `pack.occurrence(schedule, at)` and `inbox.ingest`. Pass the scheduled slot time as `at`, not the time the job ran, so a retried run dedupes onto the same event |
+
+### Rules
+
+A rule is `{ name, match, then, routeKey?, urgency?, tenant? }`; `then` is `deliver`, `keep` or `drop`. `match` maps field paths to values, and every key must match. Paths: `source`, `type`, `subject`, `trust`, `urgency`, `tenant`, `actor.<field>`, `payload.<path>`. A value matches when the field equals it; a list matches any of its items; `"text*"` matches a prefix, `"*text*"` matches text that contains it, and `"*"` alone any text. A path through a list matches if any item does: `"payload.data.labels.name": "agent"` matches an issue with that label. In code, `match` and `routeKey` can also be functions.
+
+**Stored rules** live in Postgres and change without a deploy:
+
+- `inbox.rules.put({ name, match, then, position, routeKey?, urgency? }, { tenant? })` adds or replaces by name; `inbox.rules.list()` and `inbox.rules.remove(name)` do the rest. The CLI has `open-inbox rules list | set '<json>' | remove --name <name>`.
+- They're plain data: no functions, and no `tenant` field (the tenant is the call's).
+- They run **after** the rules in code, in `position` order (ties by name), then the default. So keep guards that must always hold in code (drop the agent's own events, drop bots) and the routing you want to change in storage.
+- A change applies to events classified from then on; each classify pass reads them once per tenant. Events already decided stay decided; `replay` runs them again.
 
 ### Outbox
 

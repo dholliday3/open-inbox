@@ -3,7 +3,10 @@ import type { InboxEvent, JsonValue, Urgency } from "./types.js";
 export type RuleAction = "deliver" | "keep" | "drop";
 
 type Scalar = string | number | boolean | null;
-/** A value to match: a scalar, a list (any of), or a string ending in `*` (prefix). */
+/**
+ * A value to match: a scalar, a list (any of), a string ending in `*` (prefix), or a string that starts and ends
+ * with `*` (contains). A path through a list matches if any item does.
+ */
 export type MatchValue = Scalar | Scalar[];
 
 /**
@@ -24,6 +27,37 @@ export interface Rule {
   /** Overrides the route key for events this rule delivers. */
   routeKey?: string | ((event: InboxEvent) => string);
   urgency?: Urgency;
+}
+
+/**
+ * A rule kept in storage and changed at runtime: plain data, so no functions. Stored rules run after the rules in
+ * code, in `position` order, so code rules are the guards a runtime change can't get past.
+ */
+export interface StoredRule {
+  name: string;
+  match: RuleMatch;
+  then: RuleAction;
+  routeKey?: string;
+  urgency?: Urgency;
+  /** Lower runs first. Ties go by name. */
+  position: number;
+}
+
+/** Problems with a stored rule, each as a field path. Empty when it's fine. */
+export function storedRuleProblems(rule: unknown): string[] {
+  if (typeof rule !== "object" || rule === null) return ["rule"];
+  const r = rule as Record<string, unknown>;
+  const problems = ruleProblems(r, 0).map((p) => p.replace(/^rules\[0\]/, "rule"));
+  if (typeof r.match === "function") problems.push("rule.match");
+  if (typeof r.routeKey === "function") problems.push("rule.routeKey");
+  if (r.tenant !== undefined) problems.push("rule.tenant");
+  if (typeof r.position !== "number" || !Number.isInteger(r.position)) problems.push("rule.position");
+  if (typeof r.name === "string" && r.name.length > 200) problems.push("rule.name");
+  for (const key of Object.keys(r)) {
+    if (!["name", "match", "then", "routeKey", "urgency", "position"].includes(key))
+      problems.push(`rule.${key}`);
+  }
+  return problems;
 }
 
 export interface RuleOutcome {
@@ -98,17 +132,25 @@ function lookup(event: InboxEvent, path: string): JsonValue | undefined {
     default:
       return (event as unknown as Record<string, JsonValue>)[top ?? ""];
   }
-  for (const part of rest) {
-    if (typeof value !== "object" || value === null) return undefined;
-    value = (value as Record<string, unknown>)[part];
-  }
+  for (const part of rest) value = step(value, part);
   return value as JsonValue | undefined;
+}
+
+/** One path step; through a list, every item's field (a nested list is flattened). */
+function step(value: unknown, part: string): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map((item) => step(item, part)).filter((item) => item !== undefined);
+    return items.length === 0 ? undefined : items.flat();
+  }
+  if (typeof value !== "object" || value === null) return undefined;
+  return (value as Record<string, unknown>)[part];
 }
 
 function matchOne(actual: JsonValue | undefined, expected: Scalar): boolean {
   if (actual === undefined) return false;
   if (Array.isArray(actual)) return actual.some((item) => matchOne(item, expected));
   if (typeof expected === "string" && expected.endsWith("*") && typeof actual === "string") {
+    if (expected.length > 2 && expected.startsWith("*")) return actual.includes(expected.slice(1, -1));
     return actual.startsWith(expected.slice(0, -1));
   }
   return actual === expected;

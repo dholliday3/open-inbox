@@ -12,7 +12,7 @@ import type {
 } from "./interfaces.js";
 import { byTime } from "./memory-storage.js";
 import { type InboxOptions, type ResolvedOptions, resolveOptions } from "./options.js";
-import { applyRules } from "./rules.js";
+import { applyRules, type StoredRule, storedRuleProblems } from "./rules.js";
 import {
   type Batch,
   DEFAULT_TENANT,
@@ -77,6 +77,15 @@ export interface Inbox {
   inspect(query?: InspectQuery): Promise<Inspection>;
   /** Classifies events in a final status again from the start, as if they had just arrived. Events in flight are skipped. */
   replay(options: { tenant?: string; eventIds: string[] }): Promise<number>;
+  /**
+   * Rules kept in storage, changed without a deploy. They run after the rules in code (so code rules are the
+   * guards), in `position` order, and apply to events classified from then on.
+   */
+  rules: {
+    list(options?: { tenant?: string }): Promise<StoredRule[]>;
+    put(rule: StoredRule, options?: { tenant?: string }): Promise<void>;
+    remove(name: string, options?: { tenant?: string }): Promise<boolean>;
+  };
   on<N extends InboxEventName>(name: N, handler: (payload: InboxEventMap[N]) => void): () => void;
   /** Resolves when background work started so far has finished. */
   idle(): Promise<void>;
@@ -325,7 +334,10 @@ export function openInbox(options: InboxOptions): Inbox {
   }
 
   /** Classifies one claimed event. Returns the route it went pending on, if any. */
-  async function classify(claimed: InboxEvent): Promise<RouteRef | null> {
+  async function classify(
+    claimed: InboxEvent,
+    storedRules: (tenant: string) => Promise<StoredRule[]>,
+  ): Promise<RouteRef | null> {
     const expect = { status: "classifying" as const, notBefore: claimed.notBefore };
     const event = claimed;
     const arrivedUntrusted = event.trust === "untrusted";
@@ -389,7 +401,12 @@ export function openInbox(options: InboxOptions): Inbox {
     let outcome: ReturnType<typeof applyRules>;
     let routeKey: string;
     try {
-      outcome = applyRules(o.rules, frozen(event), o.defaultAction);
+      // Code rules first: they are the guards a stored rule can't get past.
+      const rules =
+        o.rules.length === 0
+          ? await storedRules(event.tenant)
+          : [...o.rules, ...(await storedRules(event.tenant))];
+      outcome = applyRules(rules, frozen(event), o.defaultAction);
     } catch (error) {
       return retryLater("rule_failed", error);
     }
@@ -493,6 +510,17 @@ export function openInbox(options: InboxOptions): Inbox {
     let count = 0;
     let claimedTotal = 0;
     const limit = opts.limit ?? o.classifyBatch;
+    // Stored rules are read once per tenant per pass, so a change applies to the next events classified.
+    const stored = new Map<string, Promise<StoredRule[]>>();
+    const storedRules = (tenant: string) => {
+      let rules = stored.get(tenant);
+      if (!rules) {
+        rules = storage.listRules(tenant);
+        rules.catch(() => stored.delete(tenant));
+        stored.set(tenant, rules);
+      }
+      return rules;
+    };
     while (claimedTotal < limit) {
       const now = clock.now();
       const claimed = await storage.claimForClassify({
@@ -506,7 +534,7 @@ export function openInbox(options: InboxOptions): Inbox {
       claimedTotal += claimed.length;
       for (const event of claimed) {
         try {
-          const route = await classify(event);
+          const route = await classify(event, storedRules);
           count += 1;
           if (route) routes.set(routeId(route.tenant, route.routeKey), route);
         } catch (error) {
@@ -903,6 +931,37 @@ export function openInbox(options: InboxOptions): Inbox {
       logger.info("events replayed", { count });
       if (o.autoDrain && count > 0 && !closed) void track(work(eventIds));
       return count;
+    },
+    rules: {
+      list: (opts = {}) => storage.listRules(tenantOf(opts.tenant)),
+      async put(rule, opts = {}) {
+        const problems = storedRuleProblems(rule);
+        if (problems.length > 0) {
+          throw new OpenInboxError(
+            "config_error",
+            `The rule is invalid: ${problems.join(", ")}. A stored rule is plain data: a name, a match object, then (deliver, keep or drop), a whole-number position, and optionally a routeKey string and urgency.`,
+            problems,
+          );
+        }
+        const { name, match, then, position, routeKey, urgency } = rule;
+        const clean: StoredRule = JSON.parse(
+          JSON.stringify({
+            name,
+            match,
+            then,
+            position,
+            ...(routeKey !== undefined ? { routeKey } : {}),
+            ...(urgency !== undefined ? { urgency } : {}),
+          }),
+        );
+        await storage.putRule(tenantOf(opts.tenant), clean);
+        logger.info("rule saved", { rule: name });
+      },
+      async remove(name, opts = {}) {
+        const removed = await storage.deleteRule(tenantOf(opts.tenant), name);
+        if (removed) logger.info("rule removed", { rule: name });
+        return removed;
+      },
     },
     on(name, handler) {
       let set = handlers.get(name);

@@ -18,6 +18,7 @@ import {
   type Route,
   type RouteRef,
   type Storage,
+  type StoredRule,
   type Trust,
   type Urgency,
 } from "@open-inbox/core";
@@ -364,6 +365,31 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
         );
         if (updated.rowCount === 1) return true;
       }
+    },
+
+    async listRules(tenant) {
+      const { rows } = await query<{ rule: StoredRule }>(
+        `select rule from ${s}.rules where tenant = $1 order by position, name collate "C"`,
+        [tenant],
+      );
+      return rows.map((r) => r.rule);
+    },
+
+    async putRule(tenant, rule) {
+      await query(
+        `insert into ${s}.rules (tenant, name, position, rule) values ($1, $2, $3, $4::jsonb)
+         on conflict (tenant, name) do update
+           set position = excluded.position, rule = excluded.rule, updated_at = now()`,
+        [tenant, rule.name, rule.position, JSON.stringify(rule)],
+      );
+    },
+
+    async deleteRule(tenant, name) {
+      const { rowCount } = await query(`delete from ${s}.rules where tenant = $1 and name = $2`, [
+        tenant,
+        name,
+      ]);
+      return rowCount === 1;
     },
 
     async withRouteLock<T>(tenant: string, routeKey: string, fn: () => Promise<T>): Promise<LockResult<T>> {

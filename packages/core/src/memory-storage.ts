@@ -8,6 +8,7 @@ import type {
   RouteRef,
   Storage,
 } from "./interfaces.js";
+import type { StoredRule } from "./rules.js";
 import {
   type Batch,
   type BatchStatus,
@@ -44,6 +45,7 @@ export function memoryStorage(): Storage {
   const byDedupe = new Map<string, string>();
   const batches = new Map<string, Batch>();
   const routes = new Map<string, Route>();
+  const rules = new Map<string, Map<string, StoredRule>>();
   const versions = new Map<string, string>();
   const locks = new Set<string>();
   const spendLocks = new Map<string, Promise<void>>();
@@ -111,6 +113,25 @@ export function memoryStorage(): Storage {
       if (seen !== undefined && compareVersions(seen, version) > 0) return false;
       versions.set(key, version);
       return true;
+    },
+
+    async listRules(tenant) {
+      return [...(rules.get(tenant)?.values() ?? [])]
+        .map((r) => structuredClone(r))
+        .sort((a, b) => a.position - b.position || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    },
+
+    async putRule(tenant, rule) {
+      let own = rules.get(tenant);
+      if (!own) {
+        own = new Map();
+        rules.set(tenant, own);
+      }
+      own.set(rule.name, structuredClone(rule));
+    },
+
+    async deleteRule(tenant, name) {
+      return rules.get(tenant)?.delete(name) ?? false;
     },
 
     async withRouteLock<T>(tenant: string, routeKey: string, fn: () => Promise<T>): Promise<LockResult<T>> {
