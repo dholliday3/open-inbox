@@ -17,6 +17,9 @@ export interface Ready {
 /** unmeasured: one connection for a request, one for its drain, one for the sweep. Lease locks hold none. */
 const POOL_MAX = 3;
 
+/** unmeasured: long enough for a cold serverless database to wake, short of a function timeout. */
+const CONNECT_TIMEOUT_MS = 5_000;
+
 let building: Promise<Ready> | undefined;
 let refused: OpenInboxError | undefined;
 let ownPool: pg.Pool | undefined;
@@ -47,7 +50,12 @@ function pool(c: InboxExtensionConfig): pg.Pool | undefined {
       "databaseUrl",
     ]);
   }
-  ownPool = new pg.Pool({ connectionString: c.databaseUrl, max: c.poolMax ?? POOL_MAX });
+  // A database that can't be reached fails a request in seconds instead of hanging it (pg waits forever by default).
+  ownPool = new pg.Pool({
+    connectionString: c.databaseUrl,
+    max: c.poolMax ?? POOL_MAX,
+    connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+  });
   // An idle connection the server or a pooler closes must not take the process down.
   ownPool.on("error", (error) =>
     c.logger?.warn("open-inbox lost an idle database connection", { error: error.name }),

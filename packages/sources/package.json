@@ -44,5 +44,20 @@
   },
   "devDependencies": {
     "@open-inbox/fakes": "workspace:*"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dholliday3/open-inbox.git",
+    "directory": "packages/sources"
+  },
+  "homepage": "https://github.com/dholliday3/open-inbox#readme",
+  "bugs": {
+    "url": "https://github.com/dholliday3/open-inbox/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepublishOnly": "pnpm -w run build"
   }
 }

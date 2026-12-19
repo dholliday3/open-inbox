@@ -47,7 +47,7 @@
     "@open-inbox/sources": "workspace:*"
   },
   "peerDependencies": {
-    "eve": "1.16.0"
+    "eve": "*"
   },
   "peerDependenciesMeta": {
     "eve": {
@@ -57,5 +57,20 @@
   "devDependencies": {
     "@open-inbox/fakes": "workspace:*",
     "eve": "1.16.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dholliday3/open-inbox.git",
+    "directory": "packages/open-inbox"
+  },
+  "homepage": "https://github.com/dholliday3/open-inbox#readme",
+  "bugs": {
+    "url": "https://github.com/dholliday3/open-inbox/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepublishOnly": "pnpm -w run build"
   }
 }
