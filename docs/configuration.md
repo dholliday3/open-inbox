@@ -109,6 +109,27 @@ A rule is `{ name, match, then, routeKey?, urgency?, tenant? }`; `then` is `deli
 
 **Idempotency.** `idempotencyKey` is up to 256 characters. Sending again with the same key and the same content returns the first message; with other content it's refused. Dispatchers get `providerKey(message)`, a SHA-256 of the tenant and key, the same on every retry. Resend gets it as the `Idempotency-Key` header, which Resend keeps for 24 hours; a webhook gets a `webhook-id` made from it. Slack takes no key, so a lost Slack response can mean a repeat post.
 
+### eve extension
+
+`inbox({...})` from `@open-inbox/eve`, in `agent/extensions/<name>.ts`. It takes the inbox's options below plus these; [eve.md](eve.md) walks through it.
+
+| Option | Default | What it does |
+|---|---|---|
+| `databaseUrl` | none | The agent's Postgres. Read on the first request, so it may be unset at build |
+| `pool` | built from `databaseUrl` | A `pg.Pool` you already have |
+| `poolMax` | 3, unmeasured (a request, its drain, the sweep; lease locks hold no connection) | Connections in the pool it builds |
+| `storage` | Postgres | Another `Storage`, for tests; skips `migrate` |
+| `schema` | `open_inbox` | |
+| `migrate` | `true` | Create or upgrade the tables on the first request |
+| `sources` | **required** | `{ linear, resendInbound, posthog, standardWebhooks: [...], custom: () => packs }`. Each takes its pack's options; one whose `secret` (or Resend's `apiKey`) isn't set is left out |
+| `destination` | **required** | As in the adapter below |
+| `auth` | `INBOX_AUTH`, principal `open-inbox` | Who inbox turns run as |
+| `serverless` | `true` | As in the inbox options; right on Vercel and harmless on a long-running host |
+| `outbox` | none | The outbox's options without `storage` (Postgres by default), plus `toolDestinations` and `allowUrgent` for the `send` tool |
+| `onReady` | none | `({ inbox, outbox }) => void`, once they're built |
+
+The channel path (`/eve/v1/inbox/:source`) and the sweep's cadence (every minute) are fixed, since eve reads them at build. Override the sweep with `agent/extensions/<name>/schedules/sweep.ts`.
+
 ### eve adapter
 
 | Option | Default | What it does |

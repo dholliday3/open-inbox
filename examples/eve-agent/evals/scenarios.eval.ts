@@ -4,7 +4,7 @@ import { defineEval } from "eve/evals";
 import { equals } from "eve/evals/expect";
 import { linearWebhook } from "../../../testing/scenarios/src/build.ts";
 import { loadScenarios, parseDuration, type Scenario } from "../../../testing/scenarios/src/scenario.ts";
-import { LINEAR_SECRET } from "../agent/lib/inbox.ts";
+import { LINEAR_SECRET, SETTLE_MS } from "../agent/lib/inbox.ts";
 
 // The scenarios marked `eve: true`, replayed in real time through this agent's inbox channel and eve.
 // `eve eval` runs from this package's folder and bundles this file, so the path is from the working directory.
@@ -22,8 +22,6 @@ interface State {
 }
 
 const EXPECTS = ["deliveries", "sessions", "ledger", "refused"];
-// The example inbox's settleMs (agent/lib/inbox.ts).
-const SETTLE_MS = 500;
 const LEDGER_FIELDS = ["status", "trust", "duplicates"];
 
 /** What this agent's inbox can run: Linear only, deliver by default, no tenants or outbox. */

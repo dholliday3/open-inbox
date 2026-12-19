@@ -5,31 +5,53 @@
   "license": "MIT",
   "exports": {
     ".": {
-      "open-inbox-source": "./src/index.ts",
+      "open-inbox-source": "./extension/extension.ts",
       "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "default": "./dist/index.mjs"
+    },
+    "./tools": {
+      "types": "./dist/tools/index.d.ts",
+      "default": "./dist/tools/index.mjs"
+    },
+    "./runtime": {
+      "open-inbox-source": "./extension/lib/runtime.ts",
+      "types": "./dist/extension/lib/runtime.d.ts",
+      "default": "./dist/extension/lib/runtime.mjs"
+    },
+    "./outbox": {
+      "open-inbox-source": "./extension/lib/outbox.ts",
+      "types": "./dist/extension/lib/outbox.d.ts",
+      "default": "./dist/extension/lib/outbox.mjs"
     }
   },
   "files": [
-    "dist"
+    "dist/index.mjs",
+    "dist/index.d.ts",
+    "dist/tools",
+    "dist/extension"
   ],
   "dependencies": {
-    "@open-inbox/core": "workspace:*"
+    "@open-inbox/core": "workspace:*",
+    "@open-inbox/outbox": "workspace:*",
+    "@open-inbox/postgres": "workspace:*",
+    "@open-inbox/sources": "workspace:*",
+    "pg": "8.23.1"
   },
   "peerDependencies": {
-    "@open-inbox/outbox": "workspace:*",
-    "eve": "1.16.0"
-  },
-  "peerDependenciesMeta": {
-    "@open-inbox/outbox": {
-      "optional": true
-    },
-    "eve": {
-      "optional": true
-    }
+    "eve": "*"
   },
   "devDependencies": {
-    "@open-inbox/outbox": "workspace:*",
+    "@types/pg": "8.23.1",
     "eve": "1.16.0"
+  },
+  "description": "open-inbox for eve: one mount file gives an eve agent an inbox for webhooks and an outbox.",
+  "eve": {
+    "extension": {
+      "source": "./extension",
+      "dist": "./dist/extension"
+    }
+  },
+  "scripts": {
+    "build:extension": "eve extension build"
   }
 }
