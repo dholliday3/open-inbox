@@ -23,6 +23,19 @@ describe("the extension's config", () => {
     [{ destination, sources: {}, migrate: "yes" }, "migrate must be true or false"],
     [{ destination, sources: {}, onReady: "x" }, "onReady must be a function"],
     [null, "Pass inbox("],
+    [{ destination, sources: {}, outbox: {} }, "outbox.destinations names at least one"],
+    [
+      { destination, sources: {}, outbox: { destinations: { a: {} }, toolDestinations: [] } },
+      "toolDestinations lists",
+    ],
+    [
+      { destination, sources: {}, outbox: { destinations: { a: {} }, toolDestinations: ["b"] } },
+      "toolDestinations lists",
+    ],
+    [
+      { destination, sources: {}, tenancy: {}, outbox: { destinations: { a: {} } } },
+      "outbox.tenant is required",
+    ],
   ])("refuses %j", (config, message) => {
     expect(messages(config)).toContain(message);
   });

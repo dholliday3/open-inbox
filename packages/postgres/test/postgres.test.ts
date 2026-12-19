@@ -26,7 +26,17 @@ describe.skipIf(!databaseUrl)("postgres", () => {
     expect(await migrate(pool(1), { schema })).toEqual([]);
   });
 
-  it("runs a whole drain on one connection, so the route lock can't starve the pool", async () => {
+  it("refuses a schema newer than it knows, unless told a rolled-back deploy may run on it", async () => {
+    const db = pool(1);
+    const schema = await freshSchema(db);
+    await db.query(
+      `insert into "${schema}".schema_migrations (version, name) values (999, 'from the future')`,
+    );
+    await expect(migrate(db, { schema })).rejects.toThrow(/newer than this open-inbox knows/);
+    expect(await migrate(db, { schema, allowNewer: true })).toEqual([]);
+  });
+
+  it("drains on a pool of one connection: a route lock holds no connection", async () => {
     const db = pool();
     const schema = await freshSchema(db);
     const { inbox, deliveries } = make(postgres(pool(1), { schema }), new ManualClock(), {

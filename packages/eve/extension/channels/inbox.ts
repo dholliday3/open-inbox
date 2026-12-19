@@ -9,10 +9,10 @@ export default defineChannel({
     POST("/eve/v1/inbox/:source", async (request, ctx) => {
       const source = ctx.params.source ?? "";
       if (!SOURCE.test(source)) return new Response("not found", { status: 404 });
-      const built = await ready();
-      if (!built) return new Response("not found", { status: 404 });
-      built.runtime.bind({ to: ctx.to, attachSession: ctx.attachSession });
-      return built.inbox.handle(request, { source, waitUntil: ctx.waitUntil });
+      const { inbox, runtime } = await ready();
+      if (!inbox) return new Response("not found", { status: 404 });
+      runtime.bind({ to: ctx.to, attachSession: ctx.attachSession });
+      return inbox.handle(request, { source, waitUntil: ctx.waitUntil });
     }),
   ],
 });

@@ -1,4 +1,4 @@
-import { type Inbox, OpenInboxError, openInbox, type SourcePack } from "@open-inbox/core";
+import { type Inbox, OpenInboxError, openInbox, type SourcePack, type Storage } from "@open-inbox/core";
 import { type Outbox, openOutbox } from "@open-inbox/outbox";
 import { migrate, postgres, postgresOutbox } from "@open-inbox/postgres";
 import { linear, posthog, resendInbound, standardWebhooks } from "@open-inbox/sources";
@@ -8,7 +8,8 @@ import type { InboxExtensionConfig } from "./config.js";
 import { type EveRuntime, eveRuntime, INBOX_AUTH } from "./runtime.js";
 
 export interface Ready {
-  inbox: Inbox;
+  /** Null when no source has its secret set: routes answer 404. */
+  inbox: Inbox | null;
   outbox: Outbox | undefined;
   runtime: EveRuntime;
 }
@@ -16,74 +17,102 @@ export interface Ready {
 /** unmeasured: one connection for a request, one for its drain, one for the sweep. Lease locks hold none. */
 const POOL_MAX = 3;
 
-let building: Promise<Ready | null> | undefined;
+let building: Promise<Ready> | undefined;
+let refused: OpenInboxError | undefined;
+let ownPool: pg.Pool | undefined;
+
+const config = () => extension.config as InboxExtensionConfig;
 
 /**
- * Builds the inbox on first use, from the mount's config: never at load, so `eve build` needs no secrets.
- * Null when no source has its secret set yet: routes answer 404 and the sweep does nothing.
+ * Builds the inbox and outbox on first use, from the mount's config: never at load, so `eve build` needs no
+ * secrets. A mistake in the config is kept and answered at once from then on; anything else (the database being
+ * down) is tried again on the next request, on the same pool.
  */
-export function ready(): Promise<Ready | null> {
-  building ??= build(extension.config as InboxExtensionConfig).catch((error: unknown) => {
+export function ready(): Promise<Ready> {
+  if (refused) return Promise.reject(refused);
+  building ??= build(config()).catch((error: unknown) => {
     building = undefined;
+    if (error instanceof OpenInboxError && error.code === "config_error") refused = error;
     throw error;
   });
   return building;
 }
 
-async function build(config: InboxExtensionConfig): Promise<Ready | null> {
-  const sources = sourcesFrom(config.sources);
-  if (sources.length === 0) {
-    config.logger?.warn("open-inbox has no source with its secret set; its routes answer 404", {});
-    return null;
+function pool(c: InboxExtensionConfig): pg.Pool | undefined {
+  if (c.pool) return c.pool;
+  if (c.storage && !c.outbox) return undefined;
+  if (ownPool) return ownPool;
+  if (!c.databaseUrl) {
+    throw new OpenInboxError("config_error", "open-inbox needs databaseUrl (or pool, or storage).", [
+      "databaseUrl",
+    ]);
   }
-  let pool = config.pool;
-  if (!config.storage && !pool) {
-    if (!config.databaseUrl) {
-      throw new OpenInboxError("config_error", "open-inbox needs databaseUrl (or pool, or storage).", [
-        "databaseUrl",
-      ]);
-    }
-    pool = new pg.Pool({ connectionString: config.databaseUrl, max: config.poolMax ?? POOL_MAX });
+  ownPool = new pg.Pool({ connectionString: c.databaseUrl, max: c.poolMax ?? POOL_MAX });
+  // An idle connection the server or a pooler closes must not take the process down.
+  ownPool.on("error", (error) =>
+    c.logger?.warn("open-inbox lost an idle database connection", { error: error.name }),
+  );
+  return ownPool;
+}
+
+async function build(c: InboxExtensionConfig): Promise<Ready> {
+  const sources = sourcesFrom(c.sources);
+  const db = sources.length === 0 && !c.outbox ? undefined : pool(c);
+  const schema = c.schema === undefined ? {} : { schema: c.schema };
+  // allowNewer: after a rollback the schema can be ahead of this version, and migrations only add.
+  if (db && c.migrate !== false && !(c.storage && c.outbox?.storage)) {
+    const applied = await migrate(db, { ...schema, allowNewer: true });
+    if (applied.length > 0) c.logger?.info("open-inbox migrated", { versions: applied.join(",") });
   }
-  const schema = config.schema === undefined ? {} : { schema: config.schema };
-  if (pool && !config.storage && config.migrate !== false) await migrate(pool, schema);
-  const storage = config.storage ?? postgres(pool as pg.Pool, schema);
 
   const runtime = eveRuntime({
-    destination: config.destination,
-    auth: config.auth ?? INBOX_AUTH,
-    ...(config.format ? { format: config.format } : {}),
-    ...(config.turnPolicy ? { turnPolicy: config.turnPolicy } : {}),
-  });
-  const inbox = openInbox({
-    storage,
-    sources,
-    runtime,
-    production: true,
-    serverless: config.serverless ?? true,
-    ...pick(config, [
-      "rules",
-      "defaultAction",
-      "triage",
-      "routeKey",
-      "batch",
-      "retry",
-      "spend",
-      "tenancy",
-      "redact",
-      "logger",
-    ]),
+    destination: c.destination,
+    auth: c.auth ?? INBOX_AUTH,
+    ...(c.format ? { format: c.format } : {}),
+    ...(c.turnPolicy ? { turnPolicy: c.turnPolicy } : {}),
   });
 
   let outbox: Outbox | undefined;
-  if (config.outbox) {
-    const { storage: outboxStorage, toolDestinations: _d, allowUrgent: _u, ...options } = config.outbox;
-    const store = outboxStorage ?? (pool ? postgresOutbox(pool, schema) : undefined);
+  if (c.outbox) {
+    const {
+      storage: outboxStorage,
+      toolDestinations: _d,
+      allowUrgent: _u,
+      tenant: _t,
+      ...options
+    } = c.outbox;
+    const store = outboxStorage ?? (db ? postgresOutbox(db, schema) : undefined);
     if (!store)
       throw new OpenInboxError("config_error", "outbox needs a storage, or a database.", ["outbox"]);
     outbox = openOutbox({ ...options, storage: store });
   }
-  config.onReady?.({ inbox, outbox });
+
+  let inbox: Inbox | null = null;
+  if (sources.length === 0) {
+    c.logger?.warn("open-inbox has no source with its secret set; its routes answer 404", {});
+  } else {
+    const storage: Storage = c.storage ?? postgres(db as pg.Pool, schema);
+    inbox = openInbox({
+      storage,
+      sources,
+      runtime,
+      production: true,
+      serverless: c.serverless ?? true,
+      ...pick(c, [
+        "rules",
+        "defaultAction",
+        "triage",
+        "routeKey",
+        "batch",
+        "retry",
+        "spend",
+        "tenancy",
+        "redact",
+        "logger",
+      ]),
+    });
+  }
+  if (inbox) c.onReady?.({ inbox, outbox });
   return { inbox, outbox, runtime };
 }
 

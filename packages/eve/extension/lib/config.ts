@@ -66,6 +66,8 @@ export interface InboxExtensionConfig {
         /** The destinations the tool may send to. Default: all of them. */
         toolDestinations?: string[] | undefined;
         allowUrgent?: boolean | undefined;
+        /** With `tenancy`: the outbox tenant for a session. Required then, so one tenant can't use another's budgets. */
+        tenant?: ((ctx: { sessionId: string }) => string) | undefined;
       })
     | undefined;
   /** Called once the inbox is built, for example to keep a handle for `inspect`. */
@@ -127,6 +129,40 @@ export const configSchema: Schema<InboxExtensionConfig> = {
       }
       if (v.poolMax !== undefined && (!Number.isInteger(v.poolMax) || (v.poolMax as number) < 1)) {
         fail("poolMax", "poolMax must be a whole number of 1 or more.");
+      }
+      if (v.outbox !== undefined) {
+        const o = v.outbox as Record<string, unknown> | null;
+        if (typeof o !== "object" || o === null) fail("outbox", "outbox must be an object.");
+        else {
+          const destinations = o.destinations as Record<string, unknown> | undefined;
+          if (
+            typeof destinations !== "object" ||
+            destinations === null ||
+            Object.keys(destinations).length === 0
+          ) {
+            fail(
+              "outbox.destinations",
+              "outbox.destinations names at least one dispatcher, e.g. { slack: slackDispatcher(...) }.",
+            );
+          }
+          const tool = o.toolDestinations;
+          if (
+            tool !== undefined &&
+            (!Array.isArray(tool) ||
+              tool.length === 0 ||
+              tool.some((d) => typeof d !== "string" || !destinations || !(d in destinations)))
+          ) {
+            fail(
+              "outbox.toolDestinations",
+              "outbox.toolDestinations lists at least one of outbox.destinations.",
+            );
+          }
+          if (v.tenancy !== undefined && typeof o.tenant !== "function") {
+            fail("outbox.tenant", "With tenancy, outbox.tenant is required: (ctx) => the session's tenant.");
+          }
+          if (o.tenant !== undefined && typeof o.tenant !== "function")
+            fail("outbox.tenant", "outbox.tenant must be a function.");
+        }
       }
       for (const key of ["migrate", "serverless"] as const) {
         if (v[key] !== undefined && typeof v[key] !== "boolean") fail(key, `${key} must be true or false.`);

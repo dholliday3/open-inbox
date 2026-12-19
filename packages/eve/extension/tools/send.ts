@@ -6,9 +6,9 @@ import { ready } from "../lib/inbox.js";
 import { outboxSendTool } from "../lib/runtime.js";
 
 async function outbox(): Promise<Outbox> {
-  const built = await ready();
-  if (!built?.outbox) throw new Error("open-inbox has no outbox configured.");
-  return built.outbox;
+  const { outbox } = await ready();
+  if (!outbox) throw new Error("open-inbox has no outbox configured.");
+  return outbox;
 }
 
 const lazy: Pick<Outbox, "send" | "dispatch" | "inspect"> = {
@@ -19,13 +19,25 @@ const lazy: Pick<Outbox, "send" | "dispatch" | "inspect"> = {
 
 let tool: ReturnType<typeof outboxSendTool> | undefined;
 
-// Offered only when the mount configures an outbox. Mounted as inbox.ts, it's `inbox__send`.
+let failed = false;
+
+// Offered only when the mount configures an outbox. Mounted as inbox.ts, it's `inbox__send`. This runs before
+// every model call in every session, so a bad outbox config drops the tool rather than failing the turn.
 export default defineDynamic(() => {
   const config = (extension.config as InboxExtensionConfig).outbox;
-  if (!config) return null;
-  tool ??= outboxSendTool(lazy, {
-    destinations: config.toolDestinations ?? Object.keys(config.destinations),
-    ...(config.allowUrgent ? { allowUrgent: true } : {}),
-  });
+  if (!config || failed) return null;
+  try {
+    tool ??= outboxSendTool(lazy, {
+      destinations: config.toolDestinations ?? Object.keys(config.destinations),
+      ...(config.allowUrgent ? { allowUrgent: true } : {}),
+      ...(config.tenant ? { tenant: config.tenant } : {}),
+    });
+  } catch (error) {
+    failed = true;
+    console.error(
+      `open-inbox: the send tool is off: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return null;
+  }
   return { send: tool };
 });

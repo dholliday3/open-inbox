@@ -8,10 +8,9 @@ export default defineSchedule({
   run({ to, waitUntil, appAuth }) {
     waitUntil(
       (async () => {
-        const built = await ready();
-        if (!built) return;
-        built.runtime.bind({ to, appAuth });
-        await Promise.all([built.inbox.sweep(), built.outbox?.sweep()]);
+        const { inbox, outbox, runtime } = await ready();
+        runtime.bind({ to, appAuth });
+        await Promise.all([inbox?.sweep(), outbox?.sweep()]);
       })(),
     );
   },

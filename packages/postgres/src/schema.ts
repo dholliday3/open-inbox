@@ -201,7 +201,17 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
  * Creates or upgrades open-inbox's tables in `schema` (default `open_inbox`). Safe to run again, and from
  * several processes at once: they queue on an advisory lock. Returns the versions it applied.
  */
-export async function migrate(pool: Pool, options: { schema?: string } = {}): Promise<number[]> {
+export async function migrate(
+  pool: Pool,
+  options: {
+    schema?: string;
+    /**
+     * Return without changes when the schema is newer than this version knows, instead of throwing. For a rolled-back
+     * deploy: migrations only add tables and columns, so an older version runs on a newer schema.
+     */
+    allowNewer?: boolean;
+  } = {},
+): Promise<number[]> {
   const schema = checkSchemaName(options.schema ?? DEFAULT_SCHEMA);
   const s = quote(schema);
   const client: PoolClient = await pool.connect();
@@ -237,6 +247,10 @@ export async function migrate(pool: Pool, options: { schema?: string } = {}): Pr
     const newest = Math.max(0, ...done);
     const known = Math.max(...migrations.map((m) => m.version));
     if (newest > known) {
+      if (options.allowNewer) {
+        await client.query("rollback");
+        return [];
+      }
       throw new OpenInboxError(
         "storage_error",
         `schema "${schema}" is at version ${newest}, newer than this open-inbox knows (${known}); upgrade open-inbox.`,
