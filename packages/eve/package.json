@@ -43,7 +43,7 @@
   },
   "devDependencies": {
     "@types/pg": "8.23.1",
-    "eve": "1.16.0"
+    "eve": "1.0.0"
   },
   "description": "open-inbox for eve: one mount file gives an eve agent an inbox for webhooks and an outbox.",
   "eve": {

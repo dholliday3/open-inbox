@@ -10,6 +10,8 @@ pnpm add @open-inbox/eve
 
 eve is a peer dependency, so the agent keeps one copy. Check with `pnpm why eve`: two copies split eve's channel and schedule registries.
 
+It works with eve 1.0.0 and every later 1.x release. The package is built with eve 1.0.0, because eve refuses an extension built with a newer eve than the agent's, and CI runs everything on eve 1.0.0, 1.20.0 and the newest release.
+
 Until the packages are on npm, pack them from this repo (`pnpm install && pnpm build`, then `pnpm -r --filter './packages/*' --filter '!@open-inbox/bench' pack --pack-destination <dir>`), depend on `file:<dir>/open-inbox-eve-0.1.0.tgz`, and add a `pnpm.overrides` entry for each `@open-inbox/*` package pointing at its tarball.
 
 ## 2. Mount it
