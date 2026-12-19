@@ -168,6 +168,19 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
       );
     `,
   },
+  {
+    version: 3,
+    name: "route lock leases",
+    sql: `
+      create table $s.route_locks (
+        tenant text not null,
+        route_key text not null,
+        holder text not null,
+        lease_until timestamptz not null,
+        primary key (tenant, route_key)
+      );
+    `,
+  },
 ];
 
 /**

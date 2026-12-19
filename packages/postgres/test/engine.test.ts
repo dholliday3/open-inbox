@@ -87,7 +87,7 @@ describe.skipIf(!databaseUrl)("postgres engine", () => {
     child.kill("SIGKILL");
     await once(child, "exit");
 
-    // Postgres frees the advisory lock once it sees the dead process's connection close.
+    // The dead process's lease runs out (the child uses a 500 ms lease).
     for (let i = 0; i < 100; i += 1) {
       if ((await storage.withRouteLock("default", ROUTE, async () => true)).acquired) break;
       await new Promise((resolve) => setTimeout(resolve, 50));

@@ -20,7 +20,7 @@ const { postgres } = await import("../src/index.js");
 const { testPack } = await import("../../../testing/conformance/src/helpers.js");
 
 const inbox = openInbox({
-  storage: postgres(new pg.Pool({ connectionString: url, max: 2 }), { schema }),
+  storage: postgres(new pg.Pool({ connectionString: url, max: 2 }), { schema, lockLeaseMs: 500 }),
   sources: [testPack()],
   production: true,
   autoDrain: false,

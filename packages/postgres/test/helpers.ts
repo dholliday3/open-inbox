@@ -6,11 +6,14 @@ import { migrate } from "../src/index.js";
 /** Set by CI; locally, point it at a throwaway database. The Postgres tests skip without it. */
 export const databaseUrl = process.env.OPEN_INBOX_TEST_DATABASE_URL;
 
+/** The same database behind a transaction-mode pooler (PgBouncer in CI). The pooler tests skip without it. */
+export const poolerUrl = process.env.OPEN_INBOX_TEST_POOLER_URL;
+
 const pools: pg.Pool[] = [];
 const schemas: string[] = [];
 
-export function pool(max = 4): pg.Pool {
-  const p = new pg.Pool({ connectionString: databaseUrl, max });
+export function pool(max = 4, connectionString = databaseUrl): pg.Pool {
+  const p = new pg.Pool({ connectionString, max });
   pools.push(p);
   return p;
 }

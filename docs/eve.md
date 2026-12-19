@@ -24,7 +24,7 @@ Check that `pnpm why eve` shows one copy; two copies of eve split its schedule a
 
 ## 2. Create the tables
 
-open-inbox goes in the agent's own Postgres, in a schema of its own (`open_inbox`). Use a direct connection, not PgBouncer: route locks are session advisory locks.
+open-inbox goes in the agent's own Postgres, in a schema of its own (`open_inbox`). A direct or pooled URL both work, transaction-mode poolers included: route locks are lease rows.
 
 Migrate in your database setup script. `migrate` takes a `pg.Pool`, not a `Client`:
 

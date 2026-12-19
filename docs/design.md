@@ -94,7 +94,8 @@ source ──► handler ──► ledger ──► rules ──► triage ─�
 
 ## 4. Order and concurrency
 
-- **One drain per route key at a time,** held by a Postgres advisory lock (`pg_try_advisory_lock`) on a 64-bit hash of the schema, tenant and route key, on one connection for the whole drain. A drain that finds it taken returns at once; a crashed process's lock goes with its connection. Two keys whose hashes collide only take turns; their data never mixes, because every query names the tenant and route key. Different keys drain in parallel. Session advisory locks need a direct or session-pooled connection: behind PgBouncer in transaction mode they don't hold, and a server `idle_session_timeout` shorter than a delivery drops the lock mid-delivery.
+- **One drain per route key at a time,** held by a lease row in `route_locks` (tenant, route key, holder, lease end). A drain takes it with one insert that succeeds only if no live lease exists, renews it every third of the lease while it works, and deletes it when done; a drain that finds it taken returns at once, and a crashed holder's lease runs out (30 s by default). No connection is held during a delivery, and every statement stands alone, so the lock holds behind a transaction-mode pooler (Neon's `-pooler` URL, Supabase on port 6543, PgBouncer). Different keys drain in parallel. The tenant's spend lock is a transaction-scoped advisory lock around one short transaction, which poolers also keep on one server connection.
+- **Hosts that freeze after the response.** On Vercel a function stops once the response and its `waitUntil` work finish, so a timer armed for the end of a settle window never fires. With `serverless: true`, `handle` hands its work to the request's `waitUntil` and waits out the settle window (and a busy route, and a retry backoff) inside it, up to `maxWaitMs + settleMs`; anything longer is the sweep's.
 - **The ledger is the source of truth.** A wake signal only says "look". The drain always reads what is pending, so a lost wake costs latency, never an event.
 - **A sweep is the safety net.** A periodic sweep drains any key with events due: pending past their window, or failed and due a retry. On eve, this is an eve schedule.
 - **Events arriving during a turn** for the same route are delivered with the runtime's queue policy by default (eve's `turnPolicy: "queue"`), so they become the next turn. A rule can mark an event urgent to steer the running turn instead.
@@ -111,7 +112,7 @@ source ──► handler ──► ledger ──► rules ──► triage ─�
 
 **The engine** is what drives the drain.
 - **Postgres engine (default):**
-  - advisory locks, a wake after insert, and the sweep;
+  - lease-row locks, a wake after insert, and the sweep;
   - no extra infrastructure beyond the app's Postgres.
 
   It's enough for a few hundred events a day and well beyond.
@@ -189,7 +190,7 @@ All tables live in one schema (default `open_inbox`), in the app's Postgres or a
 
 1. **Start:** the app's Postgres and the Postgres engine. An agent seeing a few hundred events a day is handled easily.
 2. **A separate Postgres** for the inbox schema when its writes start to slow the app. The schema moves as is.
-3. **More processes:** drains for different route keys run anywhere, and the advisory lock keeps each key to one drain.
+3. **More processes:** drains for different route keys run anywhere, and the route lease keeps each key to one drain.
 4. **Filter at the source:** PostHog destination filters, Linear webhook resource types. The cheapest event is one never sent.
 5. **A firehose in front:** Kafka or Kinesis takes the raw stream, and a consumer runs the rules and inserts only the survivors, using the shard and sequence number as `sourceEventId`.
 6. **The DBOS engine** when a runtime lacks its own durability, or when the measured drain rate runs out (evaluation section 4).

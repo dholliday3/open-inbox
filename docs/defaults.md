@@ -50,12 +50,13 @@ Events per batch were 20 at 100/s, 40 at 200/s and 50 (full) from 400/s. At 1,00
 | 2,000 routes, so every batch holds one event (30 s) | p95 lag 7 ms at 200/s, 15 ms at 300/s, 2,649 ms at 400/s. **About 300 a second** when every event is its own batch. |
 | `--max-events 10` | Passed 800/s (p95 lag 288 ms) and 1,000/s (1,049 ms); failed 1,200/s (accepted 976/s). |
 | `--max-events 200` | Passed 800/s (p95 lag 787 ms); failed 1,000/s (2,010 ms). |
-| The agent call takes 2 s (`--runtime-ms 2000`), 200 routes, 50/s, pool of 10 | Falls behind: 15 events a second delivered, p95 lag 43 s. |
-| The same with a pool of 40 | 33 events a second, p95 lag 8.9 s. |
+| The agent call takes 2 s (`--runtime-ms 2000`), 200 routes, 50/s, pool of 10 | With advisory locks (before 2026-12-19): falls behind, 15 events a second delivered, p95 lag 43 s. With lease rows: keeps up, 46.9 a second delivered, p95 lag 9 ms. |
+| The same with a pool of 40, advisory locks | 33 events a second, p95 lag 8.9 s. |
+| Lease-row route locks (2026-12-19, same 4 vCPU container, 10 s steps) | Passed 600/s (p95 lag 652 ms). 800/s passed 1 of 2 runs (p95 1,583 ms; the other 2,710 ms). Advisory locks passed 800/s 3 of 3, so lease rows cost some headroom at the top. |
 
 **Batch size moves the ceiling a little:** batches of 10 kept up at 1,000/s, batches of 200 didn't. Its real cost is the size of each turn, so it stays a choice about the agent, not about throughput.
 
-**Deliveries in flight are limited by the Postgres pool.** A drain holds a connection and its route's lock for the whole delivery call, so at most `pool max − 2` deliveries run at once (`maxLocks`). Batches per second ≈ `(pool max − 2) ÷ seconds per delivery call`. With eve, `send` returns once eve has queued the turn, so a delivery call is eve's queueing time, not the length of the turn. That time was not measured here.
+**Deliveries in flight no longer hold a connection.** With advisory locks a drain held a connection for the whole delivery call, so the pool capped deliveries in flight (`maxLocks`). Route locks are now lease rows, so a slow agent call holds a row, not a connection, and a pool of 10 kept up with 2-second calls. Small pools are fine, which is what serverless hosts need.
 
 ### Table churn
 
@@ -90,7 +91,7 @@ Design section 11's steps start with a separate Postgres. The design expects the
 | `maxSkewMs` (Resend, Standard Webhooks, PostHog in `standard-webhooks` signing) | 5 min | the Svix libraries' tolerance; the Standard Webhooks spec names none | from the provider's library |
 | `resend-inbound.maxEmailBytes` | 1 MiB | none | unmeasured |
 | PostHog `signing` | `"header"` (a shared secret in `x-posthog-secret`, no timestamp, so no replay window) | PostHog's webhook destination sends a secret in a header you add to it | from the provider |
-| Postgres `maxLocks` | pool max − 2, at least 1 | the load test: it caps deliveries in flight | measured relationship; size the pool for your delivery time |
+| Postgres `lockLeaseMs` (route locks) | 30 s | the outbox lease's value; renewed every 10 s while a drain works | unmeasured: only how long a crashed drain's route stays busy |
 | Postgres outbox lease | 30 s | none | unmeasured |
 | Outbox `pacing` | 1 message per 15 min per recipient | the earlier engine's `pacingMs` | unmeasured |
 | Outbox `digestAfterMs` | 1 hour | the earlier engine's `digestAfterMs` | unmeasured |

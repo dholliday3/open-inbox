@@ -60,6 +60,12 @@ export interface InboxOptions {
    * settling. Default true. With false, only `process`, `drain` and `sweep` do work.
    */
   autoDrain?: boolean;
+  /**
+   * For hosts that freeze a function once it responds, such as Vercel. `handle` hands its background work to
+   * the request's `waitUntil` and waits out the settle window there, instead of arming a timer that would
+   * never fire. A route still settling past `batch.maxWaitMs + batch.settleMs` is left to `sweep`. Default false.
+   */
+  serverless?: boolean;
 }
 
 export interface ResolvedOptions {
@@ -86,6 +92,7 @@ export interface ResolvedOptions {
   ids: () => string;
   logger: Logger;
   autoDrain: boolean;
+  serverless: boolean;
 }
 
 export const systemClock: Clock = {
@@ -120,6 +127,7 @@ const KNOWN = new Set([
   "ids",
   "logger",
   "autoDrain",
+  "serverless",
 ]);
 
 const silent: Logger = { info() {}, warn() {}, error() {} };
@@ -194,6 +202,7 @@ export function resolveOptions(input: InboxOptions): ResolvedOptions {
   check(o.redact === undefined || isFn(o.redact), "redact");
   check(o.ids === undefined || isFn(o.ids), "ids");
   check(o.autoDrain === undefined || typeof o.autoDrain === "boolean", "autoDrain");
+  check(o.serverless === undefined || typeof o.serverless === "boolean", "serverless");
   const tenancy = o.tenancy as Record<string, unknown> | undefined;
   check(
     tenancy === undefined || (typeof tenancy === "object" && tenancy !== null && isFn(tenancy.from)),
@@ -294,5 +303,6 @@ export function resolveOptions(input: InboxOptions): ResolvedOptions {
     ids: input.ids ?? (() => crypto.randomUUID()),
     logger: input.logger ?? silent,
     autoDrain: input.autoDrain ?? true,
+    serverless: input.serverless ?? false,
   };
 }
