@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@open-inbox/eve": "workspace:*",
-    "eve": "1.16.0"
+    "eve": "1.0.0"
   },
   "devDependencies": {
     "pg": "8.23.1"

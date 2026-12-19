@@ -43,7 +43,7 @@ export function ready(): Promise<Ready> {
 
 function pool(c: InboxExtensionConfig): pg.Pool | undefined {
   if (c.pool) return c.pool;
-  if (c.storage && !c.outbox) return undefined;
+  if (c.storage && (!c.outbox || c.outbox.storage)) return undefined;
   if (ownPool) return ownPool;
   if (!c.databaseUrl) {
     throw new OpenInboxError("config_error", "open-inbox needs databaseUrl (or pool, or storage).", [
