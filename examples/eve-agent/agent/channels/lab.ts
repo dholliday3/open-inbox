@@ -5,9 +5,10 @@ import { defineChannel, GET } from "eve/channels";
 export default defineChannel({
   routes: [
     GET("/eve/v1/lab/state", async (request) => {
-      const { inbox, sentToLab } = await import("../lib/inbox.ts");
+      const { handle, sentToLab } = await import("../lib/inbox.ts");
       const routeKey = new URL(request.url).searchParams.get("routeKey") ?? "";
-      const seen = await inbox.inspect({ routeKey });
+      if (!handle.inbox) return Response.json({ route: null, batches: [], events: [], sentToLab });
+      const seen = await handle.inbox.inspect({ routeKey });
       return Response.json({
         route: seen.route,
         batches: seen.batches.map((b) => ({ id: b.id, status: b.status, sessionId: b.sessionId })),

@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "eve": "1.16.0",
-    "open-inbox": "workspace:*"
+    "open-inbox": "workspace:*",
+    "@open-inbox/eve": "workspace:*"
   },
   "devDependencies": {
     "just-bash": "3.6.4"

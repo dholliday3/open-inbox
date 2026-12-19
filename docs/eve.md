@@ -1,47 +1,84 @@
-# Wiring open-inbox into an eve agent
+# open-inbox in an eve agent
 
-These steps add open-inbox to an eve agent: tables in the agent's Postgres, a channel that takes webhooks, and a schedule that sweeps. Every open-inbox test uses fake Linear, Resend and PostHog webhooks that sign like the real ones and a lab eve agent instead of Slack, so expect the first real webhook of each kind to be the first real test of that source.
+One package and one mount file give an eve agent an inbox for webhooks and an outbox. It works on self-hosted eve (a long-running Node process on Dokku, a VM or a container) and on eve hosted on Vercel. Every open-inbox test uses fake Linear, Resend and PostHog webhooks that sign like the real ones, so expect the first real webhook of each kind to be the first real test of that source.
 
-Four things in a typical eve agent make the obvious setup unsafe or break it. The steps below handle each:
-
-- **Inbox turns can run with too much power.** open-inbox's default turn identity is eve's schedule principal. If your agent maps that principal to an admin group, an email from anyone drives a turn with admin tools. Step 4 gives inbox turns their own identity.
-- **The build has no secrets.** eve loads channel and schedule modules during `eve build`. A source built without its secret throws, so step 4 builds the inbox on first use and adds a source only when its secret is set.
-- **The agent's own actions come back as events.** If the agent writes to Linear with a person's API key, its comments arrive as that person's comments, not a bot's, and wake it again. Step 4 drops events from that actor and caps turns per hour.
-- **A local path dependency won't build in an image.** Ship the package as packed tarballs, a private registry, or a git dependency (step 1).
-
-## 1. Add the package
-
-open-inbox isn't on npm. To use it before it is, pack it:
+## 1. Install
 
 ```sh
-pnpm install && pnpm build
-pnpm -r --filter './packages/*' --filter '!@open-inbox/bench' pack --pack-destination /abs/path/to/your-app/vendor/open-inbox
+pnpm add @open-inbox/eve
 ```
 
-Build first, because each package ships only `dist`, and give an absolute path, because `pack` runs inside each package's folder. Then depend on `file:./vendor/open-inbox/open-inbox-0.1.0.tgz`, and add a `pnpm.overrides` entry for each `@open-inbox/*` package pointing at its tarball, because the packed `open-inbox` names them by version. Copy the `vendor` folder into your image before `pnpm install`.
+eve is a peer dependency, so the agent keeps one copy. Check with `pnpm why eve`: two copies split eve's channel and schedule registries.
 
-Check that `pnpm why eve` shows one copy; two copies of eve split its schedule and channel registries.
+Until the packages are on npm, pack them from this repo (`pnpm install && pnpm build`, then `pnpm -r --filter './packages/*' --filter '!@open-inbox/bench' pack --pack-destination <dir>`), depend on `file:<dir>/open-inbox-eve-0.1.0.tgz`, and add a `pnpm.overrides` entry for each `@open-inbox/*` package pointing at its tarball.
 
-## 2. Create the tables
-
-open-inbox goes in the agent's own Postgres, in a schema of its own (`open_inbox`). A direct or pooled URL both work, transaction-mode poolers included: route locks are lease rows.
-
-Migrate in your database setup script. `migrate` takes a `pg.Pool`, not a `Client`:
+## 2. Mount it
 
 ```ts
-import pg from "pg";
-import { migrate } from "open-inbox/pg";
+// agent/extensions/inbox.ts
+import inbox from "@open-inbox/eve";
+import slack from "../channels/slack";
 
-const pool = new pg.Pool({ connectionString: url, max: 1 });
-await migrate(pool);
-await pool.end();
+export default inbox({
+  databaseUrl: process.env.DATABASE_URL,
+  sources: {
+    linear: { secret: process.env.LINEAR_WEBHOOK_SECRET },
+    resendInbound: { secret: process.env.RESEND_WEBHOOK_SECRET, apiKey: process.env.RESEND_API_KEY },
+    posthog: { secret: process.env.POSTHOG_WEBHOOK_SECRET },
+  },
+  destination: () => ({ channel: slack, target: { channelId: "<inbox channel id>" } }),
+  rules: [
+    { name: "ignore-bots", match: { source: "linear", actor: { isBot: true } }, then: "drop" },
+    { name: "ignore-self", match: { source: "linear", actor: { id: "<the agent's Linear user id>" } }, then: "drop" },
+  ],
+  defaultAction: "keep",
+  spend: { turnsPerRoutePerHour: 6, turnsPerSourcePerHour: 20 },
+});
 ```
 
-By hand: `DATABASE_URL=... pnpm exec open-inbox migrate`. It prints which migrations it applied, or that the schema is up to date.
+What the mount does for you:
 
-## 3. Make the webhooks
+| | |
+|---|---|
+| Webhooks | `POST /eve/v1/inbox/<source>`: `linear`, `resend-inbound`, `posthog`, and the `name` of each `standardWebhooks` entry |
+| Sweep | every minute, inbox and outbox |
+| Tables | created or upgraded in schema `open_inbox` on the first request. Set `migrate: false` if a deploy step runs `npx open-inbox migrate` instead |
+| Build | nothing is built until the first request, so `eve build` needs no secrets. A source whose secret isn't set is left out, and its route answers 404. With no source set, every inbox route answers 404 and the sweep does nothing |
+| Hosting | `serverless` is on: each request waits out its batch's settle window inside eve's `waitUntil`, so nothing depends on a timer outliving the response. This is what Vercel needs, and it's harmless on a long-running host |
+| Postgres | route locks are lease rows, so a direct URL and a pooled one both work, transaction-mode poolers included. The pool it makes from `databaseUrl` has 3 connections (`poolMax`); pass `pool` to use yours |
+| Turn identity | inbox turns run as their own principal, `open-inbox` (`INBOX_AUTH` from `@open-inbox/eve/runtime`) |
+| Tool | `inbox__send`, when you configure an `outbox` (named after the mount file: `inbox.ts` gives `inbox__`) |
 
-Make new webhooks for the agent rather than reusing ones another service already owns. Each URL is on the agent's public host.
+Every other option (`rules`, `defaultAction`, `triage`, `routeKey`, `batch`, `retry`, `spend`, `tenancy`, `redact`, `logger`, `format`, `turnPolicy`, `auth`) is the same as in [configuration.md](configuration.md).
+
+**The destination channel needs a route.** The mount file and the agent's `channels/` folder can be bundled apart, and eve then matches the channel you pass by its routes. Slack and the other built-in channels have them; a custom channel needs at least one.
+
+## 3. Give inbox turns their own permissions
+
+Map the `open-inbox` principal in your access code to a group with only what inbox turns need, such as replying in their thread. Map anything unmatched to no groups, so a mistake denies every tool rather than granting them.
+
+**Don't work an inbox thread with admin tools.** A person's reply in one of these threads runs with that person's tools, and the thread's history includes the email or webhook that started it, so an instruction hidden in that email can reach a powerful turn.
+
+## 4. Stop the agent waking itself
+
+If the agent writes to Linear with a person's API key, its comments arrive as that person's comments and wake it again. Keep a code rule that drops events from the agent's own actor (the `ignore-self` rule above), and set `spend` caps. Code rules run before stored rules, so a runtime change can't remove that guard.
+
+## 5. Change what wakes the agent without a deploy
+
+Stored rules live in Postgres and run after the rules in code:
+
+```sh
+npx open-inbox rules set '{"name":"mentions","position":0,"match":{"source":"linear","payload.data.body":"*@agent*"},"then":"deliver"}'
+npx open-inbox rules set '{"name":"labelled","position":1,"match":{"source":"linear","payload.data.labels.name":"agent"},"then":"deliver"}'
+npx open-inbox rules list
+npx open-inbox rules remove --name labelled
+```
+
+`"*text*"` matches text containing it, and a path through a list (`labels.name`) matches if any item does. A change applies to the next events classified. From code, the same is `inbox.rules.put(...)` on the inbox `onReady` hands you.
+
+## 6. Make the webhooks
+
+Make new webhooks for the agent rather than reusing ones another service owns. Each URL is on the agent's public host.
 
 | Source | Where | URL | Secret |
 |---|---|---|---|
@@ -51,97 +88,15 @@ Make new webhooks for the agent rather than reusing ones another service already
 
 Resend's API keys are either sending-only or full access. Reading received emails needs full access, which can also send and change domains, so decide which account and domain this goes on first.
 
-A source whose secret isn't set is left out, and its route answers `404`.
+## 7. Host notes
 
-## 4. Add the config and two files
+- **Vercel.** Use the pooled URL your provider gives (Neon's `-pooler`, Supabase's port 6543): connections stay few across warm instances. On the Hobby plan a schedule runs at most every 15 minutes. Batches still deliver from the request, so the sweep is only the safety net; to change its cadence, add `agent/extensions/inbox/schedules/sweep.ts` with your own `defineSchedule`, which replaces the extension's.
+- **Self-hosted.** Run eve with `eve start` (or `node .output/server/index.mjs`) so its schedule runner starts. A process manager that only serves HTTP builds the sweep but never fires it.
+- **Turn the outbox on** with `outbox: { destinations: { slack: slackDispatcher({ token }) } }`, importing the dispatchers from `@open-inbox/eve/outbox`. Customer email waits for a person's yes: `approve` is required when a destination requires approval.
 
-Give inbox turns their own identity, and map it in your access code to a group granted only what inbox turns need (for example, replying in the thread):
+## 8. Check it
 
-```ts
-export const INBOX_AUTH = {
-  attributes: {},
-  authenticator: "app",
-  principalId: "open-inbox",
-  principalType: "runtime",
-} as const;
-```
-
-Map anything unmatched to no groups, so a mistake denies every tool rather than granting them. A custom `auth` is passed through eve's cross-channel send as is.
-
-Build the inbox on first use, because the image build has none of the secrets:
-
-```ts
-import pg from "pg";
-import { openInbox, type Inbox, type SourcePack } from "open-inbox";
-import { postgres } from "open-inbox/pg";
-import { linear, posthog, resendInbound } from "open-inbox/sources";
-import { eveRuntime } from "open-inbox/eve";
-import slack from "#channels/slack.ts";
-import { INBOX_AUTH } from "./access.ts";
-
-/** The Linear user behind the agent's Linear key. Its events are the agent's own. */
-const AGENT_LINEAR_ACTOR_ID = "<linear user id>";
-
-export const runtime = eveRuntime({
-  auth: INBOX_AUTH,
-  destination: () => ({ channel: slack, target: { channelId: "<inbox channel id>" } }),
-});
-
-function sources(env: NodeJS.ProcessEnv): SourcePack[] {
-  const packs: SourcePack[] = [];
-  if (env.LINEAR_WEBHOOK_SECRET) packs.push(linear({ secret: env.LINEAR_WEBHOOK_SECRET }));
-  if (env.RESEND_WEBHOOK_SECRET && env.RESEND_API_KEY) {
-    packs.push(resendInbound({ secret: env.RESEND_WEBHOOK_SECRET, apiKey: env.RESEND_API_KEY }));
-  }
-  if (env.POSTHOG_WEBHOOK_SECRET) packs.push(posthog({ secret: env.POSTHOG_WEBHOOK_SECRET }));
-  return packs;
-}
-
-let built: Inbox | undefined;
-
-export function inbox(): Inbox {
-  built ??= openInbox({
-    storage: postgres(new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 })),
-    sources: sources(process.env),
-    rules: [
-      { name: "ignore-bots", match: { source: "linear", actor: { isBot: true } }, then: "drop" },
-      { name: "ignore-self", match: { source: "linear", actor: { id: AGENT_LINEAR_ACTOR_ID } }, then: "drop" },
-      { name: "linear", match: { source: "linear" }, then: "deliver" },
-      { name: "email", match: { source: "resend-inbound" }, then: "deliver" },
-      { name: "posthog", match: { source: "posthog" }, then: "deliver" },
-    ],
-    defaultAction: "keep",
-    spend: { turnsPerRoutePerHour: 6, turnsPerSourcePerHour: 20 },
-    runtime,
-    production: true,
-  });
-  return built;
-}
-```
-
-- `openInbox` refuses to start with no sources, so set at least one secret before deploying; until then every inbox request fails with that error and nothing else in the agent is affected.
-- The `spend` numbers are a guess for a lab test, not a measurement. Over the limit, open-inbox holds the batch until the hour frees up, and `inspect` shows it waiting.
-- The rules deliver everything from the three sources so there is something to see. Narrow them afterwards, for example `"payload.data.priority": 1` for urgent Linear issues.
-
-Then:
-
-```ts
-// agent/channels/inbox.ts
-import { inbox, runtime } from "../../config/inbox.ts";
-
-export default runtime.channel({ handle: (request, options) => inbox().handle(request, options) });
-
-// agent/schedules/inbox-sweep.ts
-import { inbox, runtime } from "../../config/inbox.ts";
-
-export default runtime.sweep({ sweep: () => inbox().sweep() });
-```
-
-**Don't work an inbox thread with admin tools.** A person's reply in one of these threads runs with that person's tools, and the thread's history includes the email or webhook that started it, so an instruction hidden in that email can reach a powerful turn. If you add an email destination, the outbox makes customer email wait for a person's yes, and `openOutbox` refuses to start without an `approve` hook.
-
-## 5. Check it
-
-Deploy. open-inbox drains inside the agent's web process, so there's nothing else to run. Then:
+Deploy, then:
 
 1. **Linear:** create an issue in the test team. A thread opens within about 2 seconds (the settle window). Comment on the issue: the reply lands in the same thread.
 2. **The agent's own comment:** `inspect` shows that event `dropped` by `ignore-self`, and no new turn.
@@ -156,22 +111,24 @@ Deploy. open-inbox drains inside the agent's web process, so there's nothing els
 6. **Inbox turns have only their own tools:** email the agent asking it to run a privileged tool. The call is denied for principal `open-inbox`.
 7. **See what was decided:**
    ```sh
-   DATABASE_URL=... pnpm exec open-inbox inspect --limit 20
-   DATABASE_URL=... pnpm exec open-inbox inspect --status dead
+   DATABASE_URL=... npx open-inbox inspect --limit 20
+   DATABASE_URL=... npx open-inbox inspect --status dead
    ```
-   Each event shows its status, the rule that matched, and its batch. Payloads stay out unless you pass `--payload`.
 
-If a batch goes `dead`, `inspect` shows its error. After you fix the cause, `pnpm exec open-inbox replay --event <id>` sends that event again on the next sweep.
+If a batch goes `dead`, `inspect` shows its error. After you fix the cause, `npx open-inbox replay --event <id>` sends that event again on the next sweep.
 
 ## Turning it off
 
-- **Pause one source:** remove it from `sources` and deploy. Its route answers `404`, and the sender retries on its own schedule.
-- **Pause everything:** remove the channel and schedule files. Recorded events stay in `open_inbox` and deliver once you add them back.
+- **Pause one source:** unset its secret and deploy. Its route answers `404`, and the sender retries on its own schedule.
+- **Pause everything:** delete `agent/extensions/inbox.ts`. Recorded events stay in `open_inbox` and deliver once you add it back.
 - **Remove it:** delete the webhooks, unset the secrets, and `DROP SCHEMA open_inbox CASCADE`.
+
+## Wiring it by hand
+
+The extension is a thin layer over `@open-inbox/eve/runtime` (`eveRuntime`, `outboxSendTool`, `formatBatch`, `INBOX_AUTH`). Use those directly for a custom channel path or several inboxes in one agent: `eveRuntime({ destination }).channel(inbox)` is a channel, `.sweep(inbox, { outbox })` a schedule, and `outboxSendTool(outbox, { destinations })` a tool.
 
 ## What to watch for
 
 - **Linear:** retries are deduped on the webhook id, entity, action, id and `updatedAt`, because Linear doesn't document whether a retry keeps its delivery id.
 - **Resend:** the webhook carries metadata only; the body comes from Resend's received-emails API. If threads open with no body, check the API key's access.
 - **PostHog:** its webhook destination isn't documented to sign, so this uses the shared header. Events are untrusted by default; pass `trust: "internal"` only for a destination that forwards your own server's events.
-- **First batch after a deploy:** eve lends its handles only inside a request or the sweep, so a batch due before either waits up to a minute for the sweep.

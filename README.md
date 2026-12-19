@@ -20,76 +20,70 @@ It follows Anthropic's [Building always-on agents](https://claude.com/resources/
 - [docs/context.md](docs/context.md): facts about eve, the sources and DBOS, and the decisions behind the design.
 - [AGENTS.md](AGENTS.md): guiding principles and rules for anyone, person or agent, working on it.
 
-## Install
-
-open-inbox isn't on npm yet. Publishing it means publishing all seven packages (`open-inbox` and the six `@open-inbox/*` packages it re-exports). Until then, build it from this repo (Node 22.18 or later; 24 for eve) and add `packages/open-inbox` to your app as a local path dependency. Your app brings its own `pg`:
-
-```sh
-pnpm install && pnpm build             # in this repo
-npm install /path/to/open-inbox/packages/open-inbox pg
-```
-
-Then create its tables in your Postgres. They go in their own schema, `open_inbox` by default:
-
-```sh
-DATABASE_URL=postgres://... npx open-inbox migrate
-```
-
 ## Drop it into an eve agent
 
+Install one package and mount it in one file. It works on self-hosted eve and on eve hosted on Vercel.
+
+```sh
+pnpm add @open-inbox/eve
+```
+
 ```ts
-// agent/lib/inbox.ts
-import pg from "pg";
-import { openInbox } from "open-inbox";
-import { postgres, postgresOutbox } from "open-inbox/pg";
-import { linear, resendInbound, posthog } from "open-inbox/sources";
-import { openOutbox, slackDispatcher } from "open-inbox/outbox";
-import { eveRuntime } from "open-inbox/eve";
-import slack from "../channels/slack.ts";
+// agent/extensions/inbox.ts
+import inbox from "@open-inbox/eve";
+import { slackDispatcher } from "@open-inbox/eve/outbox";
+import slack from "../channels/slack";
 
-const pool = new pg.Pool({ connectionString: config.databaseUrl });
-
-export const runtime = eveRuntime({
-  destination: () => ({ channel: slack, target: { channelId: config.inboxChannelId } }),
-});
-
-export const inbox = openInbox({
-  storage: postgres(pool),
-  sources: [
-    linear({ secret: config.linearWebhookSecret }),
-    resendInbound({ secret: config.resendWebhookSecret, apiKey: config.resendApiKey }),
-    posthog({ secret: config.posthogWebhookSecret }),
-  ],
-  rules: [{ name: "urgent-bugs", match: { type: "linear.issue.created", payload: { data: { priority: 1 } } }, then: "deliver" }],
+export default inbox({
+  databaseUrl: process.env.DATABASE_URL,
+  sources: {
+    linear: { secret: process.env.LINEAR_WEBHOOK_SECRET },
+    resendInbound: { secret: process.env.RESEND_WEBHOOK_SECRET, apiKey: process.env.RESEND_API_KEY },
+    posthog: { secret: process.env.POSTHOG_WEBHOOK_SECRET },
+  },
+  destination: () => ({ channel: slack, target: { channelId: "C0INBOX" } }),
+  rules: [{ name: "urgent-bugs", match: { type: "linear.issue.created", "payload.data.priority": 1 }, then: "deliver" }],
   defaultAction: "keep", // quiet by default: unmatched events are kept, not delivered
-  runtime,
-  production: true,
-});
-
-export const outbox = openOutbox({
-  storage: postgresOutbox(pool),
-  destinations: { slack: slackDispatcher({ token: config.slackBotToken }) },
+  outbox: { destinations: { slack: slackDispatcher({ token: process.env.SLACK_BOT_TOKEN! }) } },
 });
 ```
+
+That's the whole setup. The extension:
+
+- serves `POST /eve/v1/inbox/<source>` and sweeps every minute;
+- creates its tables in their own schema (`open_inbox`) on the first request;
+- builds nothing until that request, so `eve build` runs with no secrets, and a source whose secret isn't set is left out (its route answers 404);
+- waits out each batch's settle window inside the request's `waitUntil`, so on Vercel a batch is delivered before the function freezes;
+- takes route locks as lease rows, so a pooled URL works, transaction-mode poolers included (Neon's `-pooler`, Supabase on 6543);
+- runs inbox turns as their own principal, `open-inbox`: map it in your access code to only what those turns need;
+- gives the agent an `inbox__send` tool when you configure an outbox.
+
+Point each provider's webhook at `https://<your agent>/eve/v1/inbox/<source>` (`linear`, `resend-inbound`, `posthog`). [docs/eve.md](docs/eve.md) has every step and the checks. [examples/eve-minimal](examples/eve-minimal) is the smallest working agent; CI builds it with no secrets, then serves webhooks through PgBouncer. [examples/eve-agent](examples/eve-agent) runs eve evals.
+
+Rules can also live in Postgres and change without a deploy: `npx open-inbox rules set '{"name":"mentions","position":0,"match":{"payload.data.body":"*@agent*"},"then":"deliver"}'`. They run after the rules in code.
+
+**Not on npm yet.** Until it is, pack it from this repo: `pnpm install && pnpm build`, then `pnpm -r --filter './packages/*' --filter '!@open-inbox/bench' pack --pack-destination <dir>`, depend on the tarballs, and add a `pnpm.overrides` entry for each `@open-inbox/*` package.
+
+## Not on eve
+
+`core` takes a Web `Request` and returns a `Response`, and delivers through any `RuntimeAdapter`. With `open-inbox`:
 
 ```ts
-// agent/channels/inbox.ts: serves POST /eve/v1/inbox/<source>
-import { inbox, runtime } from "../lib/inbox.ts";
-export default runtime.channel(inbox);
+import { callbackRuntime, openInbox } from "open-inbox";
+import { postgres } from "open-inbox/pg";
 
-// agent/schedules/inbox-sweep.ts: the safety net, every minute
-import { inbox, outbox, runtime } from "../lib/inbox.ts";
-export default runtime.sweep(inbox, { outbox });
-
-// agent/tools/outbox__send.ts: one tool for everything the agent sends
-import { outboxSendTool } from "open-inbox/eve";
-import { outbox } from "../lib/inbox.ts";
-export default outboxSendTool(outbox, { destinations: ["slack"] });
+const inbox = openInbox({
+  storage: postgres(pool),
+  sources: [linear({ secret })],
+  runtime: callbackRuntime(async ({ events, route, batch }) => ({ sessionId: await yourAgent.send(route, events) })),
+  production: true,
+  serverless: true, // on Vercel, Netlify or Lambda: pass the request's waitUntil to handle()
+});
+// POST /webhooks/:source → inbox.handle(request, { source, waitUntil })
+// every minute → inbox.sweep()
 ```
 
-`config` stands for wherever your agent keeps its settings and secrets. Point each provider's webhook at `https://<your agent>/eve/v1/inbox/<source>` (`linear`, `resend-inbound`, `posthog`) with the same signing secret. [examples/eve-agent](examples/eve-agent) is a working agent built this way; CI runs its eve evals.
-
-Not on eve? Use `callbackRuntime(async ({ events, route, batch }) => ...)` from `open-inbox`, mount `inbox.handle(request, { source })` on any `Request → Response` route, and call `inbox.sweep()` every minute.
+Create the tables first: `DATABASE_URL=postgres://... npx open-inbox migrate`.
 
 ## The CLI
 
@@ -98,6 +92,7 @@ npx open-inbox migrate                                   # create or upgrade the
 npx open-inbox inspect --route linear:issue:<issue UUID> # what arrived, what was decided and why, the batches
 npx open-inbox inspect --status dead,failed --limit 20
 npx open-inbox replay --event <id> --event <id>          # run rules and delivery again; the next sweep picks them up
+npx open-inbox rules list                                # rules stored in Postgres; also rules set and rules remove
 ```
 
 Each command takes `--schema` and connects with `DATABASE_URL` (or `--url`, which shows the password in `ps` and shell history). `inspect` and `replay` take `--tenant`, which defaults to `default`; with tenancy on, always pass it. The route key uses Linear's issue UUID, not the `ENG-12` identifier. `inspect` leaves payloads out unless you pass `--payload`.

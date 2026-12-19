@@ -14,7 +14,7 @@ import {
   type SourcePack,
   type Storage,
 } from "@open-inbox/core";
-import { eveRuntime } from "@open-inbox/eve";
+import { eveRuntime } from "@open-inbox/eve/runtime";
 import {
   fakeLinear,
   fakePostHog,

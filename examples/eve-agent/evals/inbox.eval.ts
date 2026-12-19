@@ -109,7 +109,7 @@ export default defineEval({
     await session.nextTurn();
 
     session.succeeded();
-    session.calledTool("outbox__send");
+    session.calledTool("inbox__send");
     const sessions = [...new Set(afterComment.batches.map((b) => b.sessionId))];
     t.check(sessions, equals([sessionId]))
       .gate()
@@ -117,6 +117,8 @@ export default defineEval({
     t.check(sessionId.length > 0, equals(true))
       .gate()
       .label("session-recorded");
-    t.check(afterComment.sentToLab.length, equals(1)).gate().label("one-outbox-send");
+    // Read after the turn: the send happens inside it.
+    const afterTurn = await until((s) => s.sentToLab.length > 0);
+    t.check(afterTurn.sentToLab.length, equals(1)).gate().label("one-outbox-send");
   },
 });

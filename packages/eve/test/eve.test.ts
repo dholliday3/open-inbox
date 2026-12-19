@@ -6,7 +6,7 @@ import { SessionNotActiveError } from "eve/sessions";
 import { describe, expect, it } from "vitest";
 import { incoming, ManualClock, request, testPack } from "../../../testing/conformance/src/helpers.js";
 import { recorder } from "../../outbox/test/helpers.js";
-import { APP_AUTH, EveNotBoundError, eveRuntime, formatBatch } from "../src/index.js";
+import { APP_AUTH, EveNotBoundError, eveRuntime, formatBatch } from "../extension/lib/runtime.ts";
 
 interface Sent {
   via: "to" | "attach";
@@ -314,7 +314,7 @@ describe("formatBatch", () => {
 
 describe("outbox__send", () => {
   it("queues once per tool call and reports a wait for approval", async () => {
-    const { outboxSendTool } = await import("../src/index.js");
+    const { outboxSendTool } = await import("../extension/lib/runtime.ts");
     const slackOut = recorder("slack");
     const outbox = openOutbox({
       storage: memoryOutboxStorage(),

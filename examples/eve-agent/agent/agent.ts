@@ -9,7 +9,7 @@ export default defineAgent({
       return {
         toolCalls: [
           {
-            name: "outbox__send",
+            name: "inbox__send",
             input: { destination: "lab", recipient: "C0LAB", body: "Saw the new comment on LIN-1778." },
           },
         ],

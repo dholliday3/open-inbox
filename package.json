@@ -4,10 +4,10 @@
   "type": "module",
   "packageManager": "pnpm@10.28.0",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -b packages/*/tsconfig.json",
+    "build": "tsc -b packages/*/tsconfig.json && pnpm --filter @open-inbox/eve run build:extension",
     "type-check": "tsc -b packages/*/tsconfig.json && tsc -p tsconfig.test.json",
     "lint": "biome check --error-on-warnings .",
     "format": "biome check --write .",

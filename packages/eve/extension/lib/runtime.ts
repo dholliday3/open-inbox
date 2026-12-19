@@ -20,6 +20,17 @@ type CrossChannelTo = ScheduleToFn;
 type SendOptions = Parameters<ReturnType<AttachSessionFn>["send"]>[1];
 export type EveAuth = NonNullable<SendOptions["auth"]>;
 
+/**
+ * A principal of open-inbox's own for turns that events start. Map it in your access code to a group with only
+ * what those turns need (replying in their thread), so a webhook or an email never drives a turn with more.
+ */
+export const INBOX_AUTH: EveAuth = Object.freeze({
+  attributes: Object.freeze({}),
+  authenticator: "app",
+  principalId: "open-inbox",
+  principalType: "runtime",
+});
+
 /** eve's app principal, the `appAuth` a schedule gets. Used until the sweep has run once in this process. */
 export const APP_AUTH: EveAuth = Object.freeze({
   attributes: Object.freeze({}),
