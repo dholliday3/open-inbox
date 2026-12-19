@@ -70,12 +70,12 @@ Each pack comes from `@open-inbox/sources` or its subpath (`/linear`, `/resend-i
 
 ### Rules
 
-A rule is `{ name, match, then, routeKey?, urgency?, tenant? }`; `then` is `deliver`, `keep` or `drop`. `match` maps field paths to values, and every key must match. Paths: `source`, `type`, `subject`, `trust`, `urgency`, `tenant`, `actor.<field>`, `payload.<path>`. A value matches when the field equals it; a list matches any of its items; `"text*"` matches a prefix, `"*text*"` matches text that contains it, and `"*"` alone any text. A path through a list matches if any item does: `"payload.data.labels.name": "agent"` matches an issue with that label. In code, `match` and `routeKey` can also be functions.
+A rule is `{ name, match, then, routeKey?, urgency?, tenant? }`; `then` is `deliver`, `keep` or `drop`. `match` maps field paths to values, and every key must match. Paths: `source`, `type`, `subject`, `trust`, `urgency`, `tenant`, `actor.<field>`, `payload.<path>`. A value matches when the field equals it; a list matches any of its items; `"text*"` matches a prefix, `"*text*"` matches text that contains it (case matters), and `"*"` alone any text. A path through a list matches if any item does: `"payload.data.labels.name": "agent"` matches an issue with that label; a number still indexes (`"payload.items.0.id"`). Before stored rules, `"*text*"` meant a prefix starting with a literal `*`; a code rule that relied on that now matches more. In code, `match` and `routeKey` can also be functions.
 
 **Stored rules** live in Postgres and change without a deploy:
 
 - `inbox.rules.put({ name, match, then, position, routeKey?, urgency? }, { tenant? })` adds or replaces by name; `inbox.rules.list()` and `inbox.rules.remove(name)` do the rest. The CLI has `open-inbox rules list | set '<json>' | remove --name <name>`.
-- They're plain data: no functions, and no `tenant` field (the tenant is the call's).
+- They're plain data: no functions, no `tenant` field (the tenant is the call's), at most 16 KB and 32 levels deep. A row that isn't a valid rule (written by hand, or by another version) is skipped with a warning.
 - They run **after** the rules in code, in `position` order (ties by name), then the default. So keep guards that must always hold in code (drop the agent's own events, drop bots) and the routing you want to change in storage.
 - A change applies to events classified from then on; each classify pass reads them once per tenant. Events already decided stay decided; `replay` runs them again.
 

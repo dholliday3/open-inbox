@@ -515,7 +515,15 @@ export function openInbox(options: InboxOptions): Inbox {
     const storedRules = (tenant: string) => {
       let rules = stored.get(tenant);
       if (!rules) {
-        rules = storage.listRules(tenant);
+        // A row written outside `rules.put` (by hand, or by another version) is skipped, never half-applied.
+        rules = storage.listRules(tenant).then((found) =>
+          found.filter((rule) => {
+            const problems = storedRuleProblems(rule);
+            if (problems.length > 0)
+              logger.warn("stored rule skipped", { rule: String(rule?.name), problems: problems.join(", ") });
+            return problems.length === 0;
+          }),
+        );
         rules.catch(() => stored.delete(tenant));
         stored.set(tenant, rules);
       }

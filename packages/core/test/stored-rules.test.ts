@@ -136,3 +136,47 @@ describe("matching", () => {
     expect(applyRules(rule({ "payload.body": "*" }), event({ body: 3 }), "keep").action).toBe("keep");
   });
 });
+
+describe("stored rule safety", () => {
+  const event = (payload: InboxEvent["payload"]) => ({ ...incoming("a"), payload }) as unknown as InboxEvent;
+  const rule = (match: Rule["match"]): Rule[] => [{ name: "r", match, then: "deliver" }];
+
+  it("still indexes a list with a number, as before", () => {
+    const e = event({ items: [{ id: "a" }, { id: "b" }] });
+    expect(applyRules(rule({ "payload.items.0.id": "a" }), e, "keep").action).toBe("deliver");
+    expect(applyRules(rule({ "payload.items.1.id": "a" }), e, "keep").action).toBe("keep");
+    expect(applyRules(rule({ "payload.items.length": 2 }), e, "keep").action).toBe("deliver");
+  });
+
+  it("skips a stored row that isn't a valid rule instead of failing or delivering", async () => {
+    const storage = memoryStorage();
+    const { inbox } = make([], storage);
+    await storage.putRule("default", { name: "broken", position: 0, match: null as never, then: "deliver" });
+    await storage.putRule("default", {
+      name: "typo",
+      position: 1,
+      match: { source: "test" },
+      then: "Drop" as never,
+    });
+    await inbox.ingest(comment("a", "x"), { source: "test" });
+    expect(await statusOf(inbox, "a")).toEqual(["kept", null]);
+  });
+
+  it("refuses a position Postgres can't store, a number that isn't finite, and an oversized rule", async () => {
+    const { inbox } = make();
+    await expect(inbox.rules.put({ name: "p", position: 2 ** 40, match: {}, then: "drop" })).rejects.toThrow(
+      /rule\.position/,
+    );
+    await expect(
+      inbox.rules.put({
+        name: "n",
+        position: 0,
+        match: { "payload.x": Number.POSITIVE_INFINITY },
+        then: "drop",
+      }),
+    ).rejects.toThrow(/rule\.match\.payload\.x/);
+    await expect(
+      inbox.rules.put({ name: "big", position: 0, match: { "payload.x": "y".repeat(20_000) }, then: "drop" }),
+    ).rejects.toThrow(/16 KB/);
+  });
+});

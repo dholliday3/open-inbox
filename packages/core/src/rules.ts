@@ -43,6 +43,15 @@ export interface StoredRule {
   position: number;
 }
 
+/** unmeasured: far above any rule we've written, and small enough to read on every classify pass. */
+const MAX_STORED_RULE_BYTES = 16_384;
+const MAX_MATCH_DEPTH = 32;
+
+function depth(value: unknown, level = 0): number {
+  if (level > MAX_MATCH_DEPTH || typeof value !== "object" || value === null) return level;
+  return Math.max(level, ...Object.values(value).map((v) => depth(v, level + 1)));
+}
+
 /** Problems with a stored rule, each as a field path. Empty when it's fine. */
 export function storedRuleProblems(rule: unknown): string[] {
   if (typeof rule !== "object" || rule === null) return ["rule"];
@@ -51,7 +60,18 @@ export function storedRuleProblems(rule: unknown): string[] {
   if (typeof r.match === "function") problems.push("rule.match");
   if (typeof r.routeKey === "function") problems.push("rule.routeKey");
   if (r.tenant !== undefined) problems.push("rule.tenant");
-  if (typeof r.position !== "number" || !Number.isInteger(r.position)) problems.push("rule.position");
+  if (
+    typeof r.position !== "number" ||
+    !Number.isInteger(r.position) ||
+    Math.abs(r.position) > 2_147_483_647
+  ) {
+    problems.push("rule.position");
+  }
+  if (problems.length === 0) {
+    const size = JSON.stringify(r).length;
+    if (size > MAX_STORED_RULE_BYTES) problems.push("rule (over 16 KB)");
+    if (depth(r.match) > MAX_MATCH_DEPTH) problems.push("rule.match (nested too deep)");
+  }
   if (typeof r.name === "string" && r.name.length > 200) problems.push("rule.name");
   for (const key of Object.keys(r)) {
     if (!["name", "match", "then", "routeKey", "urgency", "position"].includes(key))
@@ -112,7 +132,8 @@ function flatten(match: RuleMatch, prefix = ""): Record<string, unknown> {
 }
 
 function isScalar(value: unknown): value is Scalar {
-  return value === null || ["string", "number", "boolean"].includes(typeof value);
+  if (typeof value === "number") return Number.isFinite(value);
+  return value === null || ["string", "boolean"].includes(typeof value);
 }
 
 function isMatchValue(value: unknown): value is MatchValue {
@@ -136,9 +157,9 @@ function lookup(event: InboxEvent, path: string): JsonValue | undefined {
   return value as JsonValue | undefined;
 }
 
-/** One path step; through a list, every item's field (a nested list is flattened). */
+/** One path step. A number indexes a list; any other step through a list takes every item's field. */
 function step(value: unknown, part: string): unknown {
-  if (Array.isArray(value)) {
+  if (Array.isArray(value) && !/^\d+$/.test(part) && part !== "length") {
     const items = value.map((item) => step(item, part)).filter((item) => item !== undefined);
     return items.length === 0 ? undefined : items.flat();
   }
