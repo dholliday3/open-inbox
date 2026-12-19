@@ -2,6 +2,18 @@
 
 open-inbox gives AI agents an always-on inbox and outbox: events from any source are verified, recorded once, filtered, routed, batched and delivered to the agent runtime, and what the agent sends is paced, held, digested or approved. It's a TypeScript library on Postgres that plugs into eve first.
 
+## Goal: drop into an agent
+
+open-inbox installs into an eve agent the way Better Auth installs into an app: add one package, mount it in one file with config, set env vars, deploy. Judge every change against that.
+
+- **One install, one mount.** `pnpm add @open-inbox/eve`, then `agent/extensions/inbox.ts` with config. The eve extension brings the channel, the sweep and the outbox tool, and creates its tables on first use. An adopter writes no channel, schedule or wiring files.
+- **Both eve hosts, both tested.** Self-hosted eve (one long-running Node process: Dokku, a VM, a container) and eve on Vercel (functions freeze after the response, many warm instances, transaction-mode poolers such as Neon's `-pooler` URL or Supabase's port 6543). So nothing relies on a timer outliving the response, on a session-level Postgres lock or setting, or on a large pool per instance.
+- **Builds without secrets.** `eve build` and `next build` load the mount with no env vars set. Config is read when first used, and a source whose secret isn't set is left out.
+- **Config in code, changeable at runtime.** Rules in code merge with rules stored in Postgres, so changing what wakes the agent doesn't need a deploy.
+- **Published, with one copy of eve.** Packages install from npm by name, with eve as a peer. Packed tarballs are only the fallback until then.
+- **Other agents through adapters.** `core` takes a Web `Request` and a `RuntimeAdapter`, so any runtime can host it. eve is first. Another framework gets its own small adapter package, never a change to `core`.
+- **Glue lives here.** When an adopter needs code to wire it in, that code belongs in this repo as an option or an adapter, and the adopter's part stays a config object.
+
 ## Read first
 
 1. `docs/design.md`: what it is, how it works, and why.
@@ -51,7 +63,7 @@ The design doc is the source of truth for behaviour, and the plan for order. If 
 - **Handlers are `Request → Response`** and read the raw body before parsing.
 - **Errors:** a typed `Refusal` with a `code` and a plain `message` that says what to do.
 - **Comments:** only when truly needed, one line.
-- **Pins:** exact versions for eve, `pg` and DBOS. Commit the lockfile.
+- **Pins:** exact versions for eve, `pg` and DBOS in development. Published packages take eve as a peer (`*`, as eve's extension docs ask), so the agent has one copy. Commit the lockfile.
 
 ## Tests: high signal only
 
