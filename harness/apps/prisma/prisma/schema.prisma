@@ -1,0 +1,31 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+// The app's own tables, in public. The libraries keep theirs in open_inbox, open_memory and open_connect,
+// which Prisma never reads: with no `schemas` list, it manages only the URL's schema (public).
+datasource db {
+  provider = "postgresql"
+}
+
+model Customer {
+  id      Int          @id @default(autoincrement())
+  email   String       @unique
+  name    String
+  records TurnRecord[]
+
+  @@map("customers")
+}
+
+model TurnRecord {
+  id         Int       @id @default(autoincrement())
+  kind       String
+  ref        String
+  customerId Int?      @map("customer_id")
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([kind])
+  @@map("turn_records")
+}
