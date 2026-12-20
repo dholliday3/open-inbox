@@ -1,5 +1,5 @@
 {
-  "name": "@open-inbox/postgres",
+  "name": "@dholliday3/open-inbox-postgres",
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
@@ -14,8 +14,8 @@
     "dist"
   ],
   "dependencies": {
-    "@open-inbox/core": "workspace:*",
-    "@open-inbox/outbox": "workspace:*",
+    "@dholliday3/open-inbox-core": "workspace:*",
+    "@dholliday3/open-inbox-outbox": "workspace:*",
     "pg": "8.23.1"
   },
   "devDependencies": {

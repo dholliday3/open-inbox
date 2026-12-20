@@ -1,7 +1,7 @@
-// The outbox's dispatchers and storages, so an agent installs only @open-inbox/eve.
+// The outbox's dispatchers and storages, so an agent installs only @dholliday3/open-inbox-eve.
 export {
   memoryOutboxStorage,
   resendDispatcher,
   slackDispatcher,
   webhookDispatcher,
-} from "@open-inbox/outbox";
+} from "@dholliday3/open-inbox-outbox";

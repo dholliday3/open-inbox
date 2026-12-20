@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { type JsonObject, type JsonValue, OpenInboxError, Refusal } from "@open-inbox/core";
+import { type JsonObject, type JsonValue, OpenInboxError, Refusal } from "@dholliday3/open-inbox-core";
 
 /** One signing secret, or one per tenant (`{ acme: "...", globex: "..." }`). */
 export type Secret = string | Readonly<Record<string, string>>;

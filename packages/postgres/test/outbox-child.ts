@@ -14,7 +14,7 @@ registerHooks({
 
 const [url, schema, leaseMs] = process.argv.slice(2) as [string, string, string];
 const { default: pg } = await import("pg");
-const { openOutbox } = await import("@open-inbox/outbox");
+const { openOutbox } = await import("@dholliday3/open-inbox-outbox");
 const { postgresOutbox } = await import("../src/index.js");
 
 const outbox = openOutbox({

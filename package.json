@@ -7,7 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -b packages/*/tsconfig.json && pnpm --filter @open-inbox/eve run build:extension",
+    "build": "tsc -b packages/*/tsconfig.json && pnpm --filter @dholliday3/open-inbox-eve run build:extension",
     "type-check": "tsc -b packages/*/tsconfig.json && tsc -p tsconfig.test.json",
     "lint": "biome check --error-on-warnings .",
     "format": "biome check --write .",

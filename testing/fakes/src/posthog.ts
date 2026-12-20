@@ -1,7 +1,7 @@
 // From PostHog's "Customizing destinations" docs (the event and person globals and their sample); PostHog
 // documents no signing for webhook destinations, so the shared-secret header is one the destination is given.
 import { randomUUID } from "node:crypto";
-import type { JsonObject } from "@open-inbox/core";
+import type { JsonObject } from "@dholliday3/open-inbox-core";
 import { standardSignature, webhookRequest } from "./sign.js";
 
 /** PostHog's documented sample, plus the `uuid` its event globals list. */

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { InboxEvent } from "@open-inbox/core";
-import { checkSchemaName } from "@open-inbox/postgres";
+import type { InboxEvent } from "@dholliday3/open-inbox-core";
+import { checkSchemaName } from "@dholliday3/open-inbox-postgres";
 import pg from "pg";
 import { classifying } from "./triage.js";
 

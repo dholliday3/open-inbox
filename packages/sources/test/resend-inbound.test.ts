@@ -1,12 +1,12 @@
-import type { InboxEvent, IncomingEvent, JsonObject } from "@open-inbox/core";
+import type { InboxEvent, IncomingEvent, JsonObject } from "@dholliday3/open-inbox-core";
 import {
   fakeResend,
   fakeResendApi,
   newStandardSecret,
   RESEND_EMAIL_RECEIVED_SAMPLE,
   SVIX_TEST_VECTOR,
-} from "@open-inbox/fakes";
-import { resendInbound } from "@open-inbox/sources/resend-inbound";
+} from "@dholliday3/open-inbox-fakes";
+import { resendInbound } from "@dholliday3/open-inbox-sources/resend-inbound";
 import { describe, expect, it } from "vitest";
 import { accept, NOW, refusal } from "./helpers.js";
 

@@ -3,8 +3,8 @@ import {
   newStandardSecret,
   STANDARD_WEBHOOKS_SAMPLE,
   SVIX_TEST_VECTOR,
-} from "@open-inbox/fakes";
-import { standardWebhooks } from "@open-inbox/sources/standard-webhooks";
+} from "@dholliday3/open-inbox-fakes";
+import { standardWebhooks } from "@dholliday3/open-inbox-sources/standard-webhooks";
 import { describe, expect, it } from "vitest";
 import { accept, NOW, refusal } from "./helpers.js";
 

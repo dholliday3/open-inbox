@@ -1,4 +1,4 @@
-import type { Inbox } from "open-inbox";
+import type { Inbox } from "@dholliday3/open-inbox";
 
 /** Test-only secret; a real agent reads its secret from the environment in the mount file. */
 export const LINEAR_SECRET = "lin_wh_example_secret";

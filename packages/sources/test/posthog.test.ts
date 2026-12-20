@@ -1,5 +1,5 @@
-import { fakePostHog, newStandardSecret, POSTHOG_SAMPLE } from "@open-inbox/fakes";
-import { posthog } from "@open-inbox/sources/posthog";
+import { fakePostHog, newStandardSecret, POSTHOG_SAMPLE } from "@dholliday3/open-inbox-fakes";
+import { posthog } from "@dholliday3/open-inbox-sources/posthog";
 import { describe, expect, it } from "vitest";
 import { accept, NOW, refusal } from "./helpers.js";
 

@@ -1,4 +1,4 @@
-import memory from "@open-memory/eve";
+import memory from "@dholliday3/open-memory-eve";
 import { people } from "../lib/people.ts";
 
 export default memory({

@@ -1,5 +1,5 @@
-import { callbackRuntime, type DeliveryInput, memoryStorage, openInbox } from "@open-inbox/core";
-import { timer } from "@open-inbox/sources/timer";
+import { callbackRuntime, type DeliveryInput, memoryStorage, openInbox } from "@dholliday3/open-inbox-core";
+import { timer } from "@dholliday3/open-inbox-sources/timer";
 import { describe, expect, it } from "vitest";
 import { fixedClock, NOW, refusal } from "./helpers.js";
 

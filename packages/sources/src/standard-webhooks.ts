@@ -1,5 +1,5 @@
 // Format: the Standard Webhooks spec (https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md).
-import type { InboxEvent, IncomingEvent, JsonObject, SourcePack, Trust } from "@open-inbox/core";
+import type { InboxEvent, IncomingEvent, JsonObject, SourcePack, Trust } from "@dholliday3/open-inbox-core";
 import { decodeSecret, readStandardHeaders, STANDARD_TOLERANCE_MS, verifyStandard } from "./signing.js";
 import {
   configError,

@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxEvent, Triage } from "@open-inbox/core";
+import type { InboxEvent, Triage } from "@dholliday3/open-inbox-core";
 import { describe, expect, it } from "vitest";
 import { loadCases, runTriageEval, type TriageCase } from "../src/triage.ts";
 

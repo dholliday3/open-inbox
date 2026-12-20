@@ -1,6 +1,6 @@
-import { callbackRuntime, type DeliveryInput, memoryStorage, openInbox } from "@open-inbox/core";
-import { fakeLinear, LINEAR_COMMENT_SAMPLE } from "@open-inbox/fakes";
-import { linear } from "@open-inbox/sources/linear";
+import { callbackRuntime, type DeliveryInput, memoryStorage, openInbox } from "@dholliday3/open-inbox-core";
+import { fakeLinear, LINEAR_COMMENT_SAMPLE } from "@dholliday3/open-inbox-fakes";
+import { linear } from "@dholliday3/open-inbox-sources/linear";
 import { describe, expect, it } from "vitest";
 import { accept, fixedClock, NOW, refusal } from "./helpers.js";
 

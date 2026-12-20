@@ -25,13 +25,13 @@ It follows Anthropic's [Building always-on agents](https://claude.com/resources/
 Install one package and mount it in one file. It works on self-hosted eve and on eve hosted on Vercel.
 
 ```sh
-pnpm add @open-inbox/eve
+pnpm add @dholliday3/open-inbox-eve
 ```
 
 ```ts
 // agent/extensions/inbox.ts
-import inbox from "@open-inbox/eve";
-import { slackDispatcher } from "@open-inbox/eve/outbox";
+import inbox from "@dholliday3/open-inbox-eve";
+import { slackDispatcher } from "@dholliday3/open-inbox-eve/outbox";
 import slack from "../channels/slack";
 
 export default inbox({
@@ -62,15 +62,15 @@ Point each provider's webhook at `https://<your agent>/eve/v1/inbox/<source>` (`
 
 Rules can also live in Postgres and change without a deploy: `npx open-inbox rules set '{"name":"mentions","position":0,"match":{"payload.data.body":"*@agent*"},"then":"deliver"}'`. They run after the rules in code.
 
-**Not on npm yet.** Until it is, pack it from this repo: `pnpm install && pnpm build`, then `pnpm -r --filter './packages/*' --filter '!@open-inbox/bench' pack --pack-destination <dir>`, depend on the tarballs, and add a `pnpm.overrides` entry for each `@open-inbox/*` package.
+**Not on npm yet.** Until it is, pack it from this repo: `pnpm install && pnpm build`, then `pnpm -r --filter './packages/*' --filter '!@dholliday3/open-inbox-bench' pack --pack-destination <dir>`, depend on the tarballs, and add a `pnpm.overrides` entry for each `@dholliday3/open-inbox-*` package.
 
 ## Not on eve
 
 `core` takes a Web `Request` and returns a `Response`, and delivers through any `RuntimeAdapter`. With `open-inbox`:
 
 ```ts
-import { callbackRuntime, openInbox } from "open-inbox";
-import { postgres } from "open-inbox/pg";
+import { callbackRuntime, openInbox } from "@dholliday3/open-inbox";
+import { postgres } from "@dholliday3/open-inbox/pg";
 
 const inbox = openInbox({
   storage: postgres(pool),

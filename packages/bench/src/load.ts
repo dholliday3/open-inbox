@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { callbackRuntime, DEFAULTS, type DeliveryInput, openInbox } from "@open-inbox/core";
-import { migrate, postgres } from "@open-inbox/postgres";
-import { linear } from "@open-inbox/sources/linear";
+import { callbackRuntime, DEFAULTS, type DeliveryInput, openInbox } from "@dholliday3/open-inbox-core";
+import { migrate, postgres } from "@dholliday3/open-inbox-postgres";
+import { linear } from "@dholliday3/open-inbox-sources/linear";
 import pg from "pg";
 import { type Spread, spread } from "./stats.js";
 

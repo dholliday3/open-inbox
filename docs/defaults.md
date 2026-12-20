@@ -92,6 +92,7 @@ Design section 11's steps start with a separate Postgres. The design expects the
 | `resend-inbound.maxEmailBytes` | 1 MiB | none | unmeasured |
 | PostHog `signing` | `"header"` (a shared secret in `x-posthog-secret`, no timestamp, so no replay window) | PostHog's webhook destination sends a secret in a header you add to it | from the provider |
 | Postgres `lockLeaseMs` (route locks) | 30 s | the outbox lease's value; renewed every 10 s while a drain works | unmeasured: only how long a crashed drain's route stays busy |
+| Outbox sweep, busy recipient | retried every 100 ms for up to 5 s | another process holds the recipient while it sends, and sends only what it claimed | unmeasured: the inbox's busy retry, and short of a serverless function's timeout; after that the next sweep sends it |
 | Postgres outbox lease | 30 s | none | unmeasured |
 | Outbox `pacing` | 1 message per 15 min per recipient | the earlier engine's `pacingMs` | unmeasured |
 | Outbox `digestAfterMs` | 1 hour | the earlier engine's `digestAfterMs` | unmeasured |

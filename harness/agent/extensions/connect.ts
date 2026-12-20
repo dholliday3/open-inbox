@@ -1,4 +1,4 @@
-import connect from "@open-connect/eve";
+import connect from "@dholliday3/open-connect-eve";
 
 // The tracker's OAuth and API are the fake provider's; only its URL comes from the environment.
 const provider = process.env.TRACKER_URL;

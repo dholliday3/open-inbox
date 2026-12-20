@@ -6,7 +6,7 @@ import {
   OpenInboxError,
   Refusal,
   type Urgency,
-} from "@open-inbox/core";
+} from "@dholliday3/open-inbox-core";
 import { OUTBOX_DEFAULTS } from "./defaults.js";
 import type { OutboxQuery } from "./interfaces.js";
 import { type OutboxOptions, type ResolvedOutboxOptions, resolveOutboxOptions } from "./options.js";
@@ -96,6 +96,11 @@ function errorText(error: unknown): string {
 const errorName = (error: unknown) => (error instanceof Error ? error.name : typeof error);
 const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
 const recipientId = (m: OutboxMessage) => JSON.stringify([m.tenant, m.destination, m.recipient]);
+
+/** unmeasured: the inbox's busy retry, so waiters don't spin while a holder sends. */
+const SWEEP_BUSY_RETRY_MS = 100;
+/** unmeasured: short of a serverless function's timeout; anything longer is the next sweep's. */
+const SWEEP_BUSY_WAIT_MS = 5_000;
 
 function emptySummary(): DispatchSummary {
   return {
@@ -652,9 +657,15 @@ export function openOutbox(options: OutboxOptions): Outbox {
   async function sweep(opts: { limit?: number } = {}): Promise<DispatchSummary> {
     const limit = opts.limit ?? OUTBOX_DEFAULTS.dispatchLimit;
     const total = emptySummary();
+    const giveUpAt = Date.now() + SWEEP_BUSY_WAIT_MS;
     for (;;) {
       const s = await dispatch({ limit });
       for (const key of Object.keys(total) as (keyof DispatchSummary)[]) total[key] += s[key];
+      // A busy recipient's holder sends only what it claimed, so a message queued since is ours to send.
+      if (s.busy > 0 && Date.now() < giveUpAt) {
+        await new Promise((resolve) => setTimeout(resolve, SWEEP_BUSY_RETRY_MS));
+        continue;
+      }
       if (s.claimed < limit || s.busy >= s.claimed) return total;
     }
   }

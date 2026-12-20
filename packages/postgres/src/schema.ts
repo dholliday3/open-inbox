@@ -1,4 +1,4 @@
-import { OpenInboxError } from "@open-inbox/core";
+import { OpenInboxError } from "@dholliday3/open-inbox-core";
 import type { Pool, PoolClient } from "pg";
 
 /** A schema name open-inbox accepts: lowercase letters, digits and underscores. */

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { fakeLinear } from "@open-inbox/fakes";
+import { fakeLinear } from "@dholliday3/open-inbox-fakes";
 import { describe, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -22,11 +22,11 @@ describe("the open-inbox package", () => {
   });
 
   it("serves the README's imports from one package, and its rule delivers only the urgent issue", async () => {
-    const { openInbox, memoryStorage, callbackRuntime } = await import("open-inbox");
-    const { postgres, postgresOutbox, migrate } = await import("open-inbox/pg");
-    const { linear, resendInbound, posthog } = await import("open-inbox/sources");
-    const { openOutbox, slackDispatcher } = await import("open-inbox/outbox");
-    const { eveRuntime, outboxSendTool } = await import("open-inbox/eve");
+    const { openInbox, memoryStorage, callbackRuntime } = await import("@dholliday3/open-inbox");
+    const { postgres, postgresOutbox, migrate } = await import("@dholliday3/open-inbox/pg");
+    const { linear, resendInbound, posthog } = await import("@dholliday3/open-inbox/sources");
+    const { openOutbox, slackDispatcher } = await import("@dholliday3/open-inbox/outbox");
+    const { eveRuntime, outboxSendTool } = await import("@dholliday3/open-inbox/eve");
     for (const fn of [
       postgres,
       postgresOutbox,

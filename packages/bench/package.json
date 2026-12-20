@@ -1,5 +1,5 @@
 {
-  "name": "@open-inbox/bench",
+  "name": "@dholliday3/open-inbox-bench",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -19,9 +19,9 @@
     "triage": "node dist/cli.js triage"
   },
   "dependencies": {
-    "@open-inbox/core": "workspace:*",
-    "@open-inbox/postgres": "workspace:*",
-    "@open-inbox/sources": "workspace:*",
+    "@dholliday3/open-inbox-core": "workspace:*",
+    "@dholliday3/open-inbox-postgres": "workspace:*",
+    "@dholliday3/open-inbox-sources": "workspace:*",
     "pg": "8.23.1"
   },
   "devDependencies": {

@@ -1,6 +1,6 @@
 // From the Standard Webhooks spec (https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md).
 import { randomUUID } from "node:crypto";
-import type { JsonObject } from "@open-inbox/core";
+import type { JsonObject } from "@dholliday3/open-inbox-core";
 import { standardSignature, webhookRequest } from "./sign.js";
 
 /** The spec's example payload. */

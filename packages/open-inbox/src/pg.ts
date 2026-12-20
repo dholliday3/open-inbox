@@ -1,1 +1,1 @@
-export * from "@open-inbox/postgres";
+export * from "@dholliday3/open-inbox-postgres";

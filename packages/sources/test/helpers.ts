@@ -1,4 +1,4 @@
-import type { Clock, SourcePack, SourceRequest } from "@open-inbox/core";
+import type { Clock, SourcePack, SourceRequest } from "@dholliday3/open-inbox-core";
 
 export const NOW = new Date("2026-12-17T09:00:00.000Z");
 

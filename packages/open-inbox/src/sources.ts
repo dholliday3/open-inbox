@@ -1,1 +1,1 @@
-export * from "@open-inbox/sources";
+export * from "@dholliday3/open-inbox-sources";
