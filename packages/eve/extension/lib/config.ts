@@ -1,11 +1,11 @@
-import type { Inbox, InboxOptions, Rule, SourcePack, Storage } from "@dholliday3/open-inbox-core";
-import type { Outbox, OutboxOptions, OutboxStorage } from "@dholliday3/open-inbox-outbox";
+import type { Inbox, InboxOptions, Rule, SourcePack, Storage } from "@dholliday3/open-inbox";
+import type { Outbox, OutboxOptions, OutboxStorage } from "@dholliday3/open-inbox/outbox";
 import type {
   LinearOptions,
   PostHogOptions,
   ResendInboundOptions,
   StandardWebhooksOptions,
-} from "@dholliday3/open-inbox-sources";
+} from "@dholliday3/open-inbox/sources";
 import type { Pool } from "pg";
 import type { EveAuth, EveRuntimeOptions } from "./runtime.js";
 

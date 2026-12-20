@@ -31,10 +31,7 @@
     "dist/extension"
   ],
   "dependencies": {
-    "@dholliday3/open-inbox-core": "workspace:*",
-    "@dholliday3/open-inbox-outbox": "workspace:*",
-    "@dholliday3/open-inbox-postgres": "workspace:*",
-    "@dholliday3/open-inbox-sources": "workspace:*",
+    "@dholliday3/open-inbox": "workspace:*",
     "pg": "8.23.1"
   },
   "peerDependencies": {
@@ -42,6 +39,8 @@
     "@types/pg": "^8.0.0"
   },
   "devDependencies": {
+    "@dholliday3/open-inbox-core": "workspace:*",
+    "@dholliday3/open-inbox-outbox": "workspace:*",
     "@types/pg": "8.23.1",
     "eve": "1.0.0"
   },

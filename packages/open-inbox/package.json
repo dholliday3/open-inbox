@@ -26,11 +26,7 @@
       "types": "./dist/outbox.d.ts",
       "default": "./dist/outbox.js"
     },
-    "./eve": {
-      "open-inbox-source": "./src/eve.ts",
-      "types": "./dist/eve.d.ts",
-      "default": "./dist/eve.js"
-    }
+    "./_internal/*": "./dist/_internal/*"
   },
   "bin": {
     "open-inbox": "./dist/bin.js"
@@ -39,24 +35,24 @@
     "dist"
   ],
   "dependencies": {
-    "@dholliday3/open-inbox-cli": "workspace:*",
-    "@dholliday3/open-inbox-core": "workspace:*",
-    "@dholliday3/open-inbox-eve": "workspace:*",
-    "@dholliday3/open-inbox-outbox": "workspace:*",
-    "@dholliday3/open-inbox-postgres": "workspace:*",
-    "@dholliday3/open-inbox-sources": "workspace:*"
+    "pg": "8.23.1"
   },
   "peerDependencies": {
-    "eve": "*"
+    "@types/pg": "^8.0.0"
   },
   "peerDependenciesMeta": {
-    "eve": {
+    "@types/pg": {
       "optional": true
     }
   },
   "devDependencies": {
+    "@dholliday3/open-inbox-cli": "workspace:*",
+    "@dholliday3/open-inbox-core": "workspace:*",
     "@dholliday3/open-inbox-fakes": "workspace:*",
-    "eve": "1.0.0"
+    "@dholliday3/open-inbox-outbox": "workspace:*",
+    "@dholliday3/open-inbox-postgres": "workspace:*",
+    "@dholliday3/open-inbox-sources": "workspace:*",
+    "@types/pg": "8.23.1"
   },
   "repository": {
     "type": "git",

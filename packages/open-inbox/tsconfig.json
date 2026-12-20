@@ -1,13 +1,25 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "rootDir": "src", "outDir": "dist" },
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
   "include": ["src"],
   "references": [
-    { "path": "../cli" },
-    { "path": "../core" },
-    { "path": "../eve" },
-    { "path": "../outbox" },
-    { "path": "../postgres" },
-    { "path": "../sources" }
+    {
+      "path": "../cli"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../outbox"
+    },
+    {
+      "path": "../postgres"
+    },
+    {
+      "path": "../sources"
+    }
   ]
 }

@@ -64,7 +64,7 @@ testing/scenarios    the scenario library (YAML)
 examples/eve-agent   a minimal eve agent using open-inbox, used by the end-to-end tests
 ```
 
-The published package `@dholliday3/open-inbox` re-exports `core`, with subpaths `@dholliday3/open-inbox/pg`, `/sources`, `/eve`, `/outbox` and `/dbos`. `/dbos` comes with M9. The example eve agent imports only from `@dholliday3/open-inbox`, so CI's eve evals run through the package.
+Two packages are published. `@dholliday3/open-inbox` re-exports `core`, with subpaths `@dholliday3/open-inbox/pg`, `/sources`, `/outbox` and, with M9, `/dbos`, and the `open-inbox` bin. `@dholliday3/open-inbox-eve` is the eve extension. Every other package is private: the build copies the ones `@dholliday3/open-inbox` uses into its `dist/_internal` (`scripts/bundle-internal.mjs`), and `scripts/check-pack.mjs` fails CI if a published package would need a private one. The example eve agent imports only from `@dholliday3/open-inbox`, so CI's eve evals run through the package.
 
 **Tooling:** match open-connect exactly:
 - pnpm 10.28.0, Biome 2.6.11, TypeScript 7.0.2, Vitest 5.1.2;
@@ -80,7 +80,7 @@ Pin eve exactly in development, at the oldest release the packages support (1.0.
 import { openInbox } from "@dholliday3/open-inbox";
 import { postgres } from "@dholliday3/open-inbox/pg";
 import { linear, resendInbound, posthog } from "@dholliday3/open-inbox/sources";
-import { eveRuntime } from "@dholliday3/open-inbox/eve";
+import { eveRuntime } from "@dholliday3/open-inbox-eve/runtime";
 
 export const inbox = openInbox({
   storage: postgres(pool, { schema: "open_inbox" }),

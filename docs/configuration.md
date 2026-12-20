@@ -58,7 +58,7 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 
 ### Source packs
 
-Each pack comes from `@dholliday3/open-inbox-sources` or its subpath (`/linear`, `/resend-inbound`, `/posthog`, `/standard-webhooks`, `/timer`). A `secret` is required unless `allowUnsigned: true`, which production refuses. With tenancy, `secret` can be a map of tenant to secret; a request for a tenant missing from the map is refused with `tenant_mismatch`.
+Each pack comes from `@dholliday3/open-inbox/sources`. A `secret` is required unless `allowUnsigned: true`, which production refuses. With tenancy, `secret` can be a map of tenant to secret; a request for a tenant missing from the map is refused with `tenant_mismatch`.
 
 | Pack | Options and defaults |
 |---|---|
@@ -81,11 +81,11 @@ A rule is `{ name, match, then, routeKey?, urgency?, tenant? }`; `then` is `deli
 
 ### Outbox
 
-`openOutbox(options)` from `@dholliday3/open-inbox-outbox`. `outbox.send(...)` only enqueues, once per `(tenant, idempotencyKey)`; `outbox.dispatch()` and `outbox.sweep()` run the policies and send. Run `sweep` on a schedule (the eve adapter's sweep does).
+`openOutbox(options)` from `@dholliday3/open-inbox/outbox`. `outbox.send(...)` only enqueues, once per `(tenant, idempotencyKey)`; `outbox.dispatch()` and `outbox.sweep()` run the policies and send. Run `sweep` on a schedule (the eve adapter's sweep does).
 
 | Option | Default | What it does |
 |---|---|---|
-| `storage` | **required** | `postgresOutbox(pool, { schema })` from `@dholliday3/open-inbox-postgres` (the `outbox` tables `migrate` makes; `lockLeaseMs`, default 30 s and unmeasured, is how long a dead process leaves a recipient busy; keep the processes' clocks in sync, since claims are timed by them), `memoryOutboxStorage()` for tests, or your own `OutboxStorage` (its doc comments are the contract, and `testing/conformance` checks it) |
+| `storage` | **required** | `postgresOutbox(pool, { schema })` from `@dholliday3/open-inbox/pg` (the `outbox` tables `migrate` makes; `lockLeaseMs`, default 30 s and unmeasured, is how long a dead process leaves a recipient busy; keep the processes' clocks in sync, since claims are timed by them), `memoryOutboxStorage()` for tests, or your own `OutboxStorage` (its doc comments are the contract, and `testing/conformance` checks it) |
 | `destinations` | **required** | Named dispatchers, e.g. `slack: slackDispatcher({ token })`, `email: resendDispatcher({ apiKey, from })`, `hooks: webhookDispatcher({ url, secret })` |
 | `requiresApproval` | `["email"]` | Destination names or dispatcher kinds that wait for a person's yes |
 | `approve` | none; **required** if any configured destination requires approval | `(message) → Promise<"yes" \| "no" \| "pending">`. See "Approval" below |

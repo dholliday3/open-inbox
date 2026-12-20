@@ -33,9 +33,9 @@ export function prepare({ app, eve, packs, to }) {
   // The libraries' CLIs, for `migrate` as a deploy step and for replaying an event.
   pkg.devDependencies = {
     ...pkg.devDependencies,
-    "@dholliday3/open-inbox-cli": tarball("@dholliday3/open-inbox-cli"),
-    "@dholliday3/open-memory-cli": tarball("@dholliday3/open-memory-cli"),
-    "@dholliday3/open-connect-postgres": tarball("@dholliday3/open-connect-postgres"),
+    "@dholliday3/open-inbox": tarball("@dholliday3/open-inbox"),
+    "@dholliday3/open-memory": tarball("@dholliday3/open-memory"),
+    "@dholliday3/open-connect": tarball("@dholliday3/open-connect"),
   };
   pkg.pnpm = {
     overrides: Object.fromEntries(
