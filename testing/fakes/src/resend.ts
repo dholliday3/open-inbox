@@ -1,7 +1,7 @@
 // From Resend's docs: the `email.received` webhook example, the "Retrieve received email" API example
 // (GET https://api.resend.com/emails/receiving/{id}, Bearer key) and Svix signing ("Verify webhooks requests").
 import { randomUUID } from "node:crypto";
-import type { JsonObject } from "@open-inbox/core";
+import type { JsonObject } from "@dholliday3/open-inbox-core";
 import { standardSignature, webhookRequest } from "./sign.js";
 
 /** Resend's documented `email.received` example. */

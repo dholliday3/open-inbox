@@ -4,7 +4,7 @@ import {
   type InboxOptions,
   openInbox,
   type Storage,
-} from "@open-inbox/core";
+} from "@dholliday3/open-inbox-core";
 import { type ManualClock, testPack } from "../../../testing/conformance/src/index.js";
 
 /** An inbox that records what it delivers, with batching set for the M2 tests. */

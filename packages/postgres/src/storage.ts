@@ -21,7 +21,7 @@ import {
   type StoredRule,
   type Trust,
   type Urgency,
-} from "@open-inbox/core";
+} from "@dholliday3/open-inbox-core";
 import type { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
 import { checkSchemaName, DEFAULT_SCHEMA, quote } from "./schema.js";
 

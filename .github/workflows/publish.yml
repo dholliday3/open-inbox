@@ -1,0 +1,31 @@
+name: publish
+
+# Publishes every package that isn't private to npm under @dholliday3, in dependency order. pnpm skips a
+# version that is already on npm and turns workspace: ranges into real versions. Run it by hand from main
+# (Actions > publish > Run workflow). Needs the NPM_TOKEN repo secret: a granular npm token that can publish
+# to @dholliday3.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # npm provenance: each package links back to this repo and the commit it was built from
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Publish
+        run: pnpm -r publish --access public --no-git-checks
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: "true"

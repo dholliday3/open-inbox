@@ -1,4 +1,4 @@
-import type { OutboxStorage } from "@open-inbox/outbox";
+import type { OutboxStorage } from "@dholliday3/open-inbox-outbox";
 import { describe } from "vitest";
 import { outboxStorageConformance } from "../../../testing/conformance/src/index.js";
 import { postgresOutbox } from "../src/index.js";

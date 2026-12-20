@@ -1,7 +1,7 @@
 // Field names from Linear's "Webhooks" docs (https://linear.app/developers/webhooks); the docs show a Comment
 // example only, so the Issue data follows Linear's Issue schema field names and is otherwise assumed.
 import { randomUUID } from "node:crypto";
-import type { JsonObject } from "@open-inbox/core";
+import type { JsonObject } from "@dholliday3/open-inbox-core";
 import { linearSignature, webhookRequest } from "./sign.js";
 
 export const LINEAR_ORGANIZATION_ID = "f0b7a1f6-9c5f-4b8e-8f53-0b6e2d8d2f11";

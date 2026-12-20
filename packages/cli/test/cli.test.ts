@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { callbackRuntime, type DeliveryInput, type Inbox, openInbox } from "@open-inbox/core";
-import { fakeLinear } from "@open-inbox/fakes";
-import { postgres } from "@open-inbox/postgres";
-import { linear } from "@open-inbox/sources";
+import { callbackRuntime, type DeliveryInput, type Inbox, openInbox } from "@dholliday3/open-inbox-core";
+import { fakeLinear } from "@dholliday3/open-inbox-fakes";
+import { postgres } from "@dholliday3/open-inbox-postgres";
+import { linear } from "@dholliday3/open-inbox-sources";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { main } from "../src/index.ts";

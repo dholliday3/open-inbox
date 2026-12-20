@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { JsonObject } from "@open-inbox/core";
+import type { JsonObject } from "@dholliday3/open-inbox-core";
 import type { Webhook } from "./scenario.js";
 
 const WEBHOOK_ID = "5a0b7f3e-0c1d-4e2f-8a9b-1c2d3e4f5a6b";

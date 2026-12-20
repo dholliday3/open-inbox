@@ -25,17 +25,17 @@ export function prepare({ app, eve, packs, to }) {
   pkg.scripts = { build: "eve build" };
   pkg.dependencies = {
     ...pkg.dependencies,
-    "@open-inbox/eve": tarball("@open-inbox/eve"),
-    "@open-memory/eve": tarball("@open-memory/eve"),
-    "@open-connect/eve": tarball("@open-connect/eve"),
+    "@dholliday3/open-inbox-eve": tarball("@dholliday3/open-inbox-eve"),
+    "@dholliday3/open-memory-eve": tarball("@dholliday3/open-memory-eve"),
+    "@dholliday3/open-connect-eve": tarball("@dholliday3/open-connect-eve"),
     eve,
   };
   // The libraries' CLIs, for `migrate` as a deploy step and for replaying an event.
   pkg.devDependencies = {
     ...pkg.devDependencies,
-    "@open-inbox/cli": tarball("@open-inbox/cli"),
-    "@open-memory/cli": tarball("@open-memory/cli"),
-    "@open-connect/postgres": tarball("@open-connect/postgres"),
+    "@dholliday3/open-inbox-cli": tarball("@dholliday3/open-inbox-cli"),
+    "@dholliday3/open-memory-cli": tarball("@dholliday3/open-memory-cli"),
+    "@dholliday3/open-connect-postgres": tarball("@dholliday3/open-connect-postgres"),
   };
   pkg.pnpm = {
     overrides: Object.fromEntries(

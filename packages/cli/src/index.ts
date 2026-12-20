@@ -8,8 +8,8 @@ import {
   OpenInboxError,
   type StoredRule,
   storedRuleProblems,
-} from "@open-inbox/core";
-import { migrate as migrateSchema, postgres } from "@open-inbox/postgres";
+} from "@dholliday3/open-inbox-core";
+import { migrate as migrateSchema, postgres } from "@dholliday3/open-inbox-postgres";
 import pg from "pg";
 
 export interface Io {

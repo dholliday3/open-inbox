@@ -5,7 +5,7 @@ import { configSchema } from "./lib/config.js";
  * open-inbox as an eve extension. Mount it in `agent/extensions/inbox.ts`:
  *
  * ```ts
- * import inbox from "@open-inbox/eve";
+ * import inbox from "@dholliday3/open-inbox-eve";
  * import slack from "../channels/slack";
  *
  * export default inbox({

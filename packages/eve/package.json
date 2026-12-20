@@ -1,5 +1,5 @@
 {
-  "name": "@open-inbox/eve",
+  "name": "@dholliday3/open-inbox-eve",
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
@@ -31,10 +31,10 @@
     "dist/extension"
   ],
   "dependencies": {
-    "@open-inbox/core": "workspace:*",
-    "@open-inbox/outbox": "workspace:*",
-    "@open-inbox/postgres": "workspace:*",
-    "@open-inbox/sources": "workspace:*",
+    "@dholliday3/open-inbox-core": "workspace:*",
+    "@dholliday3/open-inbox-outbox": "workspace:*",
+    "@dholliday3/open-inbox-postgres": "workspace:*",
+    "@dholliday3/open-inbox-sources": "workspace:*",
     "pg": "8.23.1"
   },
   "peerDependencies": {

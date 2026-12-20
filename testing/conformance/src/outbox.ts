@@ -1,4 +1,4 @@
-import type { OutboxMessage, OutboxStorage } from "@open-inbox/outbox";
+import type { OutboxMessage, OutboxStorage } from "@dholliday3/open-inbox-outbox";
 import { describe, expect, it } from "vitest";
 
 const T0 = Date.parse("2026-12-17T09:00:00.123Z");

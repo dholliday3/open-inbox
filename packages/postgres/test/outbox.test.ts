@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-import { type Clock, Refusal } from "@open-inbox/core";
-import { type Dispatcher, type DispatchInput, openOutbox, providerKey } from "@open-inbox/outbox";
+import { type Clock, Refusal } from "@dholliday3/open-inbox-core";
+import { type Dispatcher, type DispatchInput, openOutbox, providerKey } from "@dholliday3/open-inbox-outbox";
 import { describe, expect, it } from "vitest";
 import { postgresOutbox } from "../src/index.js";
 

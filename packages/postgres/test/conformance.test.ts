@@ -1,4 +1,4 @@
-import type { Storage } from "@open-inbox/core";
+import type { Storage } from "@dholliday3/open-inbox-core";
 import { describe } from "vitest";
 import { storageConformance } from "../../../testing/conformance/src/index.js";
 import { postgres } from "../src/index.js";

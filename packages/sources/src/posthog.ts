@@ -1,6 +1,13 @@
 // Format: PostHog docs "Customizing destinations" (event globals) and "Send PostHog event data using webhooks".
-import type { Actor, InboxEvent, IncomingEvent, JsonObject, SourcePack, Trust } from "@open-inbox/core";
-import { Refusal } from "@open-inbox/core";
+import type {
+  Actor,
+  InboxEvent,
+  IncomingEvent,
+  JsonObject,
+  SourcePack,
+  Trust,
+} from "@dholliday3/open-inbox-core";
+import { Refusal } from "@dholliday3/open-inbox-core";
 import { decodeSecret, readStandardHeaders, STANDARD_TOLERANCE_MS, verifyStandard } from "./signing.js";
 import {
   child,

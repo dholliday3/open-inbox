@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type JsonObject, OpenInboxError, type Urgency } from "@open-inbox/core";
+import { type JsonObject, OpenInboxError, type Urgency } from "@dholliday3/open-inbox-core";
 import type {
   Approval,
   OutboxExpectation,
@@ -8,7 +8,7 @@ import type {
   OutboxPatch,
   OutboxStatus,
   OutboxStorage,
-} from "@open-inbox/outbox";
+} from "@dholliday3/open-inbox-outbox";
 import type { Pool, PoolClient } from "pg";
 import { checkSchemaName, DEFAULT_SCHEMA, quote } from "./schema.js";
 

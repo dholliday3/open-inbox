@@ -1,4 +1,4 @@
-import { OpenInboxError, Refusal } from "@open-inbox/core";
+import { OpenInboxError, Refusal } from "@dholliday3/open-inbox-core";
 import { describe, expect, it } from "vitest";
 import {
   memoryOutboxStorage,

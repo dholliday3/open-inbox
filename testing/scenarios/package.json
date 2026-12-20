@@ -1,5 +1,5 @@
 {
-  "name": "@open-inbox/scenarios",
+  "name": "@dholliday3/open-inbox-scenarios",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,11 +11,11 @@
     }
   },
   "dependencies": {
-    "@open-inbox/core": "workspace:*",
-    "@open-inbox/eve": "workspace:*",
-    "@open-inbox/fakes": "workspace:*",
-    "@open-inbox/outbox": "workspace:*",
-    "@open-inbox/sources": "workspace:*",
+    "@dholliday3/open-inbox-core": "workspace:*",
+    "@dholliday3/open-inbox-eve": "workspace:*",
+    "@dholliday3/open-inbox-fakes": "workspace:*",
+    "@dholliday3/open-inbox-outbox": "workspace:*",
+    "@dholliday3/open-inbox-sources": "workspace:*",
     "eve": "1.0.0",
     "yaml": "2.9.1"
   }

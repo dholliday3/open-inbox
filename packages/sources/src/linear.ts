@@ -7,7 +7,7 @@ import {
   type JsonObject,
   Refusal,
   type SourcePack,
-} from "@open-inbox/core";
+} from "@dholliday3/open-inbox-core";
 import {
   child,
   parseJsonObject,

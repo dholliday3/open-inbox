@@ -64,7 +64,7 @@ testing/scenarios    the scenario library (YAML)
 examples/eve-agent   a minimal eve agent using open-inbox, used by the end-to-end tests
 ```
 
-The published package `open-inbox` re-exports `core`, with subpaths `open-inbox/pg`, `/sources`, `/eve`, `/outbox` and `/dbos`. `/dbos` comes with M9. The example eve agent imports only from `open-inbox`, so CI's eve evals run through the package.
+The published package `@dholliday3/open-inbox` re-exports `core`, with subpaths `@dholliday3/open-inbox/pg`, `/sources`, `/eve`, `/outbox` and `/dbos`. `/dbos` comes with M9. The example eve agent imports only from `@dholliday3/open-inbox`, so CI's eve evals run through the package.
 
 **Tooling:** match open-connect exactly:
 - pnpm 10.28.0, Biome 2.6.11, TypeScript 7.0.2, Vitest 5.1.2;
@@ -77,10 +77,10 @@ Pin eve exactly in development, at the oldest release the packages support (1.0.
 ## 4. Public API
 
 ```ts
-import { openInbox } from "open-inbox";
-import { postgres } from "open-inbox/pg";
-import { linear, resendInbound, posthog } from "open-inbox/sources";
-import { eveRuntime } from "open-inbox/eve";
+import { openInbox } from "@dholliday3/open-inbox";
+import { postgres } from "@dholliday3/open-inbox/pg";
+import { linear, resendInbound, posthog } from "@dholliday3/open-inbox/sources";
+import { eveRuntime } from "@dholliday3/open-inbox/eve";
 
 export const inbox = openInbox({
   storage: postgres(pool, { schema: "open_inbox" }),

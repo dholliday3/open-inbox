@@ -1,5 +1,5 @@
 {
-  "name": "@open-inbox/example-eve-minimal",
+  "name": "@dholliday3/open-inbox-example-eve-minimal",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
     "check": "node check.mjs"
   },
   "dependencies": {
-    "@open-inbox/eve": "workspace:*",
+    "@dholliday3/open-inbox-eve": "workspace:*",
     "eve": "1.0.0"
   },
   "devDependencies": {

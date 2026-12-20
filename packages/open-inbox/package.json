@@ -1,5 +1,5 @@
 {
-  "name": "open-inbox",
+  "name": "@dholliday3/open-inbox",
   "version": "0.1.0",
   "description": "An always-on inbox and outbox for AI agents, as a library on Postgres.",
   "type": "module",
@@ -39,12 +39,12 @@
     "dist"
   ],
   "dependencies": {
-    "@open-inbox/cli": "workspace:*",
-    "@open-inbox/core": "workspace:*",
-    "@open-inbox/eve": "workspace:*",
-    "@open-inbox/outbox": "workspace:*",
-    "@open-inbox/postgres": "workspace:*",
-    "@open-inbox/sources": "workspace:*"
+    "@dholliday3/open-inbox-cli": "workspace:*",
+    "@dholliday3/open-inbox-core": "workspace:*",
+    "@dholliday3/open-inbox-eve": "workspace:*",
+    "@dholliday3/open-inbox-outbox": "workspace:*",
+    "@dholliday3/open-inbox-postgres": "workspace:*",
+    "@dholliday3/open-inbox-sources": "workspace:*"
   },
   "peerDependencies": {
     "eve": "*"
@@ -55,7 +55,7 @@
     }
   },
   "devDependencies": {
-    "@open-inbox/fakes": "workspace:*",
+    "@dholliday3/open-inbox-fakes": "workspace:*",
     "eve": "1.0.0"
   },
   "repository": {

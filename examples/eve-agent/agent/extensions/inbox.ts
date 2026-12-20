@@ -1,6 +1,6 @@
-import inbox from "@open-inbox/eve";
-import { memoryStorage } from "open-inbox";
-import { memoryOutboxStorage } from "open-inbox/outbox";
+import { memoryStorage } from "@dholliday3/open-inbox";
+import { memoryOutboxStorage } from "@dholliday3/open-inbox/outbox";
+import inbox from "@dholliday3/open-inbox-eve";
 import lab from "../channels/lab.ts";
 import { handle, LINEAR_SECRET, SETTLE_MS, sentToLab } from "../lib/inbox.ts";
 

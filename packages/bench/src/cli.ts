@@ -2,7 +2,7 @@
 import { cpus, totalmem } from "node:os";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { DEFAULTS, type Triage } from "@open-inbox/core";
+import { DEFAULTS, type Triage } from "@dholliday3/open-inbox-core";
 import pg from "pg";
 import { exportCases } from "./export.js";
 import { type LoadResult, runLoad } from "./load.js";

@@ -6,7 +6,7 @@ import type {
   IncomingEvent,
   JsonObject,
   SourcePack,
-} from "@open-inbox/core";
+} from "@dholliday3/open-inbox-core";
 import { decodeSecret, STANDARD_TOLERANCE_MS, verifyStandard } from "./signing.js";
 import {
   child,

@@ -1,5 +1,5 @@
-import { type InboxEvent, memoryStorage, OpenInboxError, openInbox } from "@open-inbox/core";
-import { memoryOutboxStorage, openOutbox } from "@open-inbox/outbox";
+import { type InboxEvent, memoryStorage, OpenInboxError, openInbox } from "@dholliday3/open-inbox-core";
+import { memoryOutboxStorage, openOutbox } from "@dholliday3/open-inbox-outbox";
 import { SessionStrandedError } from "eve/channels";
 import { isScheduleAuth } from "eve/schedules";
 import { SessionNotActiveError } from "eve/sessions";

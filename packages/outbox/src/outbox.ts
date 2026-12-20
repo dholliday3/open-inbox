@@ -6,7 +6,7 @@ import {
   OpenInboxError,
   Refusal,
   type Urgency,
-} from "@open-inbox/core";
+} from "@dholliday3/open-inbox-core";
 import { OUTBOX_DEFAULTS } from "./defaults.js";
 import type { OutboxQuery } from "./interfaces.js";
 import { type OutboxOptions, type ResolvedOutboxOptions, resolveOutboxOptions } from "./options.js";

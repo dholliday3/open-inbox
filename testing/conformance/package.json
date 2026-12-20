@@ -1,5 +1,5 @@
 {
-  "name": "@open-inbox/conformance",
+  "name": "@dholliday3/open-inbox-conformance",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -11,8 +11,8 @@
     }
   },
   "dependencies": {
-    "@open-inbox/core": "workspace:*",
-    "@open-inbox/outbox": "workspace:*"
+    "@dholliday3/open-inbox-core": "workspace:*",
+    "@dholliday3/open-inbox-outbox": "workspace:*"
   },
   "devDependencies": {
     "vitest": "5.1.2"

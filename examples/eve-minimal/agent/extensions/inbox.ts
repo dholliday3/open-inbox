@@ -1,4 +1,4 @@
-import inbox from "@open-inbox/eve";
+import inbox from "@dholliday3/open-inbox-eve";
 import log from "../channels/inbox-log.ts";
 
 // All an agent writes. `eve build` runs with none of these set; the inbox is built on the first request.

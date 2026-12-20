@@ -1,5 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { type Clock, type Inbox, type IncomingEvent, Refusal, type SourcePack } from "@open-inbox/core";
+import {
+  type Clock,
+  type Inbox,
+  type IncomingEvent,
+  Refusal,
+  type SourcePack,
+} from "@dholliday3/open-inbox-core";
 
 /** A clock that only moves when the test says so, firing timers in order. */
 export class ManualClock implements Clock {

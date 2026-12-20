@@ -1,4 +1,4 @@
-import type { Batch, BatchPatch, InboxEvent, Route, Storage } from "@open-inbox/core";
+import type { Batch, BatchPatch, InboxEvent, Route, Storage } from "@dholliday3/open-inbox-core";
 import { describe, expect, it } from "vitest";
 
 export { incoming, ManualClock, request, SECRET, sign, testPack } from "./helpers.js";

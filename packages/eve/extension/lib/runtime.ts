@@ -7,9 +7,9 @@ import type {
   InboxEvent,
   Route,
   RuntimeAdapter,
-} from "@open-inbox/core";
-import { DeliveryNotReadyError, OpenInboxError } from "@open-inbox/core";
-import type { Outbox } from "@open-inbox/outbox";
+} from "@dholliday3/open-inbox-core";
+import { DeliveryNotReadyError, OpenInboxError } from "@dholliday3/open-inbox-core";
+import type { Outbox } from "@dholliday3/open-inbox-outbox";
 import type { AttachSessionFn, Channel, TurnPolicy } from "eve/channels";
 import { defineChannel, POST, SessionStrandedError } from "eve/channels";
 import type { ScheduleDefinition, ScheduleToFn } from "eve/schedules";

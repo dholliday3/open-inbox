@@ -1,7 +1,12 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-import { callbackRuntime, type DeliveryInput, type DrainResult, type Storage } from "@open-inbox/core";
+import {
+  callbackRuntime,
+  type DeliveryInput,
+  type DrainResult,
+  type Storage,
+} from "@dholliday3/open-inbox-core";
 import { describe, expect, it } from "vitest";
 import { incoming, ManualClock, request } from "../../../testing/conformance/src/index.js";
 import { postgres } from "../src/index.js";

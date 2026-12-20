@@ -1,4 +1,4 @@
-import type { JsonObject, Urgency } from "@open-inbox/core";
+import type { JsonObject, Urgency } from "@dholliday3/open-inbox-core";
 
 /**
  * Where a message stands. `queued` → `sent`, or on the way: `refused` (beforeSend), `waiting_approval` →

@@ -1,5 +1,5 @@
 {
-  "name": "@open-inbox/sources",
+  "name": "@dholliday3/open-inbox-sources",
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
@@ -40,10 +40,10 @@
     "dist"
   ],
   "dependencies": {
-    "@open-inbox/core": "workspace:*"
+    "@dholliday3/open-inbox-core": "workspace:*"
   },
   "devDependencies": {
-    "@open-inbox/fakes": "workspace:*"
+    "@dholliday3/open-inbox-fakes": "workspace:*"
   },
   "repository": {
     "type": "git",

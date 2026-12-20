@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { DEFAULTS, type InboxEvent, type Triage, type Urgency } from "@open-inbox/core";
+import { DEFAULTS, type InboxEvent, type Triage, type Urgency } from "@dholliday3/open-inbox-core";
 
 export interface TriageCase {
   id: string;

@@ -15,7 +15,7 @@ registerHooks({
 
 const [url, schema, routeKey] = process.argv.slice(2) as [string, string, string];
 const { default: pg } = await import("pg");
-const { callbackRuntime, openInbox } = await import("@open-inbox/core");
+const { callbackRuntime, openInbox } = await import("@dholliday3/open-inbox-core");
 const { postgres } = await import("../src/index.js");
 const { testPack } = await import("../../../testing/conformance/src/helpers.js");
 

@@ -1,5 +1,5 @@
 {
-  "name": "@open-inbox/example-eve-agent",
+  "name": "@dholliday3/open-inbox-example-eve-agent",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -12,8 +12,8 @@
   },
   "dependencies": {
     "eve": "1.0.0",
-    "open-inbox": "workspace:*",
-    "@open-inbox/eve": "workspace:*"
+    "@dholliday3/open-inbox": "workspace:*",
+    "@dholliday3/open-inbox-eve": "workspace:*"
   },
   "devDependencies": {
     "just-bash": "3.6.4"

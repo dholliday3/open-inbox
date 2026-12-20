@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { OpenInboxError } from "@open-inbox/core";
+import { OpenInboxError } from "@dholliday3/open-inbox-core";
 import { type Dispatcher, PermanentDispatchError } from "./interfaces.js";
 
 type Fetch = typeof globalThis.fetch;

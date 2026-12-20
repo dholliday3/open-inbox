@@ -1,4 +1,4 @@
-import { callbackRuntime, type DeliveryInput, openInbox, type Storage } from "@open-inbox/core";
+import { callbackRuntime, type DeliveryInput, openInbox, type Storage } from "@dholliday3/open-inbox-core";
 import { describe, expect, it } from "vitest";
 import { request, testPack } from "../../../testing/conformance/src/helpers.js";
 import { storageConformance } from "../../../testing/conformance/src/index.js";

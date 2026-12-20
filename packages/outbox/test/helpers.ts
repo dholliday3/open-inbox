@@ -1,4 +1,4 @@
-import type { Clock } from "@open-inbox/core";
+import type { Clock } from "@dholliday3/open-inbox-core";
 import type { Dispatcher, DispatchInput } from "../src/index.js";
 
 /** A clock that only moves when the test says so; timers fire as it passes them. */

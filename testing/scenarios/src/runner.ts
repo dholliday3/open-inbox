@@ -13,8 +13,8 @@ import {
   type RuntimeAdapter,
   type SourcePack,
   type Storage,
-} from "@open-inbox/core";
-import { eveRuntime } from "@open-inbox/eve/runtime";
+} from "@dholliday3/open-inbox-core";
+import { eveRuntime } from "@dholliday3/open-inbox-eve/runtime";
 import {
   fakeLinear,
   fakePostHog,
@@ -22,15 +22,15 @@ import {
   fakeResendApi,
   linearSignature,
   newStandardSecret,
-} from "@open-inbox/fakes";
+} from "@dholliday3/open-inbox-fakes";
 import {
   type Dispatcher,
   memoryOutboxStorage,
   type Outbox,
   type OutboxMessage,
   openOutbox,
-} from "@open-inbox/outbox";
-import { linear, posthog, resendInbound } from "@open-inbox/sources";
+} from "@dholliday3/open-inbox-outbox";
+import { linear, posthog, resendInbound } from "@dholliday3/open-inbox-sources";
 import { SessionStrandedError } from "eve/channels";
 import { linearWebhook, uuidOf } from "./build.js";
 import { parseDuration, type Scenario, type Step, type Webhook } from "./scenario.js";

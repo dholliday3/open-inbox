@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { Refusal, type SourceRequest } from "@open-inbox/core";
+import { Refusal, type SourceRequest } from "@dholliday3/open-inbox-core";
 import { configError, sameBytes } from "./util.js";
 
 /** Svix's reference libraries' tolerance (TOLERANCE_IN_SECONDS = 5 * 60); the Standard Webhooks spec names none. */

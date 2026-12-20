@@ -5,20 +5,20 @@ One package and one mount file give an eve agent an inbox for webhooks and an ou
 ## 1. Install
 
 ```sh
-pnpm add @open-inbox/eve
+pnpm add @dholliday3/open-inbox-eve
 ```
 
 eve is a peer dependency, so the agent keeps one copy. Check with `pnpm why eve`: two copies split eve's channel and schedule registries.
 
 It works with eve 1.0.0 and every later 1.x release. The package is built with eve 1.0.0, because eve refuses an extension built with a newer eve than the agent's, and CI runs everything on eve 1.0.0, 1.20.0 and the newest release.
 
-Until the packages are on npm, pack them from this repo (`pnpm install && pnpm build`, then `pnpm -r --filter './packages/*' --filter '!@open-inbox/bench' pack --pack-destination <dir>`), depend on `file:<dir>/open-inbox-eve-0.1.0.tgz`, and add a `pnpm.overrides` entry for each `@open-inbox/*` package pointing at its tarball.
+Until the packages are on npm, pack them from this repo (`pnpm install && pnpm build`, then `pnpm -r --filter './packages/*' --filter '!@dholliday3/open-inbox-bench' pack --pack-destination <dir>`), depend on `file:<dir>/open-inbox-eve-0.1.0.tgz`, and add a `pnpm.overrides` entry for each `@dholliday3/open-inbox-*` package pointing at its tarball.
 
 ## 2. Mount it
 
 ```ts
 // agent/extensions/inbox.ts
-import inbox from "@open-inbox/eve";
+import inbox from "@dholliday3/open-inbox-eve";
 import slack from "../channels/slack";
 
 export default inbox({
@@ -48,7 +48,7 @@ What the mount does for you:
 | Build | nothing is built until the first request, so `eve build` needs no secrets. A source whose secret isn't set is left out, and its route answers 404. With no source set, every inbox route answers 404 and the sweep does nothing |
 | Hosting | `serverless` is on: each request waits out its batch's settle window inside eve's `waitUntil`, so nothing depends on a timer outliving the response. This is what Vercel needs, and it's harmless on a long-running host |
 | Postgres | route locks are lease rows, so a direct URL and a pooled one both work, transaction-mode poolers included. The pool it makes from `databaseUrl` has 3 connections (`poolMax`); pass `pool` to use yours |
-| Turn identity | inbox turns run as their own principal, `open-inbox` (`INBOX_AUTH` from `@open-inbox/eve/runtime`) |
+| Turn identity | inbox turns run as their own principal, `open-inbox` (`INBOX_AUTH` from `@dholliday3/open-inbox-eve/runtime`) |
 | Tool | `inbox__send`, when you configure an `outbox` (named after the mount file: `inbox.ts` gives `inbox__`) |
 
 Every other option (`rules`, `defaultAction`, `triage`, `routeKey`, `batch`, `retry`, `spend`, `tenancy`, `redact`, `logger`, `format`, `turnPolicy`, `auth`) is the same as in [configuration.md](configuration.md).
@@ -94,7 +94,7 @@ Resend's API keys are either sending-only or full access. Reading received email
 
 - **Vercel.** Use the pooled URL your provider gives (Neon's `-pooler`, Supabase's port 6543): connections stay few across warm instances. On the Hobby plan a schedule runs at most every 15 minutes. Batches still deliver from the request, so the sweep is only the safety net; to change its cadence, add `agent/extensions/inbox/schedules/sweep.ts` with your own `defineSchedule`, which replaces the extension's.
 - **Self-hosted.** Run eve with `eve start` (or `node .output/server/index.mjs`) so its schedule runner starts. A process manager that only serves HTTP builds the sweep but never fires it.
-- **Turn the outbox on** with `outbox: { destinations: { slack: slackDispatcher({ token }) } }`, importing the dispatchers from `@open-inbox/eve/outbox`. Customer email waits for a person's yes: `approve` is required when a destination requires approval.
+- **Turn the outbox on** with `outbox: { destinations: { slack: slackDispatcher({ token }) } }`, importing the dispatchers from `@dholliday3/open-inbox-eve/outbox`. Customer email waits for a person's yes: `approve` is required when a destination requires approval.
 
 ## 8. Check it
 
@@ -154,7 +154,7 @@ Either migration can run first: the ORM's, or open-inbox's (on first use, or `np
 
 ## Wiring it by hand
 
-The extension is a thin layer over `@open-inbox/eve/runtime` (`eveRuntime`, `outboxSendTool`, `formatBatch`, `INBOX_AUTH`). Use those directly for a custom channel path or several inboxes in one agent: `eveRuntime({ destination }).channel(inbox)` is a channel, `.sweep(inbox, { outbox })` a schedule, and `outboxSendTool(outbox, { destinations })` a tool.
+The extension is a thin layer over `@dholliday3/open-inbox-eve/runtime` (`eveRuntime`, `outboxSendTool`, `formatBatch`, `INBOX_AUTH`). Use those directly for a custom channel path or several inboxes in one agent: `eveRuntime({ destination }).channel(inbox)` is a channel, `.sweep(inbox, { outbox })` a schedule, and `outboxSendTool(outbox, { destinations })` a tool.
 
 ## What to watch for
 

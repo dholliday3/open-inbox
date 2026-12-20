@@ -6,7 +6,7 @@ import {
   OpenInboxError,
   type Refusal,
   systemClock,
-} from "@open-inbox/core";
+} from "@dholliday3/open-inbox-core";
 import { OUTBOX_DEFAULTS } from "./defaults.js";
 import type { Dispatcher, OutboxStorage } from "./interfaces.js";
 import { isTimeZone, type QuietHours } from "./quiet-hours.js";

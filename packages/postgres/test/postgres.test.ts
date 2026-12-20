@@ -1,4 +1,4 @@
-import { callbackRuntime, OpenInboxError } from "@open-inbox/core";
+import { callbackRuntime, OpenInboxError } from "@dholliday3/open-inbox-core";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { incoming, ManualClock } from "../../../testing/conformance/src/index.js";

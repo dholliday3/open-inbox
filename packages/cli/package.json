@@ -1,5 +1,5 @@
 {
-  "name": "@open-inbox/cli",
+  "name": "@dholliday3/open-inbox-cli",
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
@@ -17,14 +17,14 @@
     "dist"
   ],
   "dependencies": {
-    "@open-inbox/core": "workspace:*",
-    "@open-inbox/postgres": "workspace:*",
+    "@dholliday3/open-inbox-core": "workspace:*",
+    "@dholliday3/open-inbox-postgres": "workspace:*",
     "pg": "8.23.1"
   },
   "devDependencies": {
     "@types/pg": "8.23.1",
-    "@open-inbox/fakes": "workspace:*",
-    "@open-inbox/sources": "workspace:*"
+    "@dholliday3/open-inbox-fakes": "workspace:*",
+    "@dholliday3/open-inbox-sources": "workspace:*"
   },
   "repository": {
     "type": "git",
