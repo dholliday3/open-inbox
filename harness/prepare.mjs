@@ -40,7 +40,7 @@ export function prepare({ app, eve, packs, to }) {
   pkg.pnpm = {
     overrides: Object.fromEntries(
       Object.keys(manifest)
-        .filter((name) => name.startsWith("@open-"))
+        .filter((name) => name.startsWith("@dholliday3/open-"))
         .map((name) => [name, tarball(name)]),
     ),
     onlyBuiltDependencies: ["@prisma/engines", "prisma", "esbuild"],
