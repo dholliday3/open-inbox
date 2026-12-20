@@ -72,7 +72,7 @@ The published package `open-inbox` re-exports `core`, with subpaths `open-inbox/
 - GitHub Actions CI;
 - Node `>=22.18`.
 
-Pin eve exactly (1.16.0 on 2026-12-17).
+Pin eve exactly in development, at the oldest release the packages support (1.0.0): the published extension records the eve that built it, and an agent on an older eve refuses it. CI also runs on 1.20.0 and the newest release.
 
 ## 4. Public API
 

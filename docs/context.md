@@ -24,7 +24,7 @@ As a plug-in for eve, the inbox core is thin, because eve already does most of t
 
 Keep it thin and don't rebuild eve.
 
-## eve (1.16.0, the pinned version)
+## eve (1.x; built with 1.0.0, tested on 1.0.0, 1.20.0 and the newest)
 
 - **Custom channels:** `defineChannel` from `eve/channels`. Routes go under `/eve/v1/<name>/...`. `from(address).send(message, options)`: the same address reaches the same session. Docs: `node_modules/eve/docs/channels/custom.mdx`.
 - **Send options:** `auth`, `context`, `outputSchema`, `title`, `callback`, `turnPolicy` (`"steer"` is the default, or `"queue"`), and `idempotencyKey`, which "makes a retried send reach the same session once".

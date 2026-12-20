@@ -16,7 +16,7 @@
     "@open-inbox/fakes": "workspace:*",
     "@open-inbox/outbox": "workspace:*",
     "@open-inbox/sources": "workspace:*",
-    "eve": "1.16.0",
+    "eve": "1.0.0",
     "yaml": "2.9.1"
   }
 }

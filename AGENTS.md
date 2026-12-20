@@ -63,7 +63,7 @@ The design doc is the source of truth for behaviour, and the plan for order. If 
 - **Handlers are `Request → Response`** and read the raw body before parsing.
 - **Errors:** a typed `Refusal` with a `code` and a plain `message` that says what to do.
 - **Comments:** only when truly needed, one line.
-- **Pins:** exact versions for eve, `pg` and DBOS in development. Published packages take eve as a peer (`*`, as eve's extension docs ask), so the agent has one copy. Commit the lockfile.
+- **Pins:** exact versions for eve, `pg` and DBOS in development. eve's dev pin is the oldest release we support (1.0.0), since the published extension needs an agent on that eve or newer; raise it only when a feature needs it, and say so in the pull request. Published packages take eve as a peer (`*`, as eve's extension docs ask), so the agent has one copy. CI runs on the oldest, a recent and the newest eve. Commit the lockfile.
 
 ## Tests: high signal only
 
