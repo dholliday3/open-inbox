@@ -62,7 +62,9 @@ Point each provider's webhook at `https://<your agent>/eve/v1/inbox/<source>` (`
 
 Rules can also live in Postgres and change without a deploy: `npx open-inbox rules set '{"name":"mentions","position":0,"match":{"payload.data.body":"*@agent*"},"then":"deliver"}'`. They run after the rules in code.
 
-**Not on npm yet.** Until it is, pack it from this repo: `pnpm install && pnpm build`, then `pnpm -r --filter './packages/*' --filter '!@dholliday3/open-inbox-bench' pack --pack-destination <dir>`, depend on the tarballs, and add a `pnpm.overrides` entry for each `@dholliday3/open-inbox-*` package.
+Two packages: `@dholliday3/open-inbox-eve` for an eve agent, and `@dholliday3/open-inbox` (the engine, `/pg`, `/sources`, `/outbox` and the `open-inbox` command) for everything else; the eve package brings the other in.
+
+**Not on npm yet.** Until it is, pack it from this repo: `pnpm install`, then `node harness/pack.mjs --build --out <dir> .`, depend on both tarballs, and add a `pnpm.overrides` entry pointing `@dholliday3/open-inbox` at its tarball.
 
 ## Not on eve
 

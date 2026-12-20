@@ -1,4 +1,4 @@
-import type { Outbox } from "@dholliday3/open-inbox-outbox";
+import type { Outbox } from "@dholliday3/open-inbox/outbox";
 import { defineDynamic } from "eve/tools";
 import extension from "../extension.js";
 import type { InboxExtensionConfig } from "../lib/config.js";

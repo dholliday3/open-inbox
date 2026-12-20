@@ -12,7 +12,7 @@ eve is a peer dependency, so the agent keeps one copy. Check with `pnpm why eve`
 
 It works with eve 1.0.0 and every later 1.x release. The package is built with eve 1.0.0, because eve refuses an extension built with a newer eve than the agent's, and CI runs everything on eve 1.0.0, 1.20.0 and the newest release.
 
-Until the packages are on npm, pack them from this repo (`pnpm install && pnpm build`, then `pnpm -r --filter './packages/*' --filter '!@dholliday3/open-inbox-bench' pack --pack-destination <dir>`), depend on `file:<dir>/open-inbox-eve-0.1.0.tgz`, and add a `pnpm.overrides` entry for each `@dholliday3/open-inbox-*` package pointing at its tarball.
+It brings in `@dholliday3/open-inbox`, the one other package. Until both are on npm, pack them from this repo (`pnpm install`, then `node harness/pack.mjs --build --out <dir> .`), depend on `file:<dir>/dholliday3-open-inbox-eve-0.1.0.tgz`, and add a `pnpm.overrides` entry pointing `@dholliday3/open-inbox` at its tarball.
 
 ## 2. Mount it
 

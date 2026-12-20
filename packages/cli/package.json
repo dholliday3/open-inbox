@@ -1,5 +1,6 @@
 {
   "name": "@dholliday3/open-inbox-cli",
+  "private": true,
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
@@ -13,9 +14,6 @@
   "bin": {
     "open-inbox": "./dist/bin.js"
   },
-  "files": [
-    "dist"
-  ],
   "dependencies": {
     "@dholliday3/open-inbox-core": "workspace:*",
     "@dholliday3/open-inbox-postgres": "workspace:*",
@@ -30,15 +28,5 @@
     "type": "git",
     "url": "git+https://github.com/dholliday3/open-inbox.git",
     "directory": "packages/cli"
-  },
-  "homepage": "https://github.com/dholliday3/open-inbox#readme",
-  "bugs": {
-    "url": "https://github.com/dholliday3/open-inbox/issues"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
-  "scripts": {
-    "prepublishOnly": "pnpm -w run build"
   }
 }

@@ -9,6 +9,7 @@ describe("the open-inbox package", () => {
   it("builds every subpath's dist file from a source file of the same name", () => {
     const pkg = JSON.parse(readFileSync(`${root}/package.json`, "utf8"));
     for (const [subpath, target] of Object.entries<Record<string, string>>(pkg.exports)) {
+      if (subpath === "./_internal/*") continue;
       const name = subpath === "." ? "index" : subpath.slice(2);
       expect(target).toEqual({
         "open-inbox-source": `./src/${name}.ts`,
@@ -17,7 +18,7 @@ describe("the open-inbox package", () => {
       });
       expect(existsSync(`${root}/src/${name}.ts`)).toBe(true);
     }
-    expect(Object.keys(pkg.exports)).toEqual([".", "./pg", "./sources", "./outbox", "./eve"]);
+    expect(Object.keys(pkg.exports)).toEqual([".", "./pg", "./sources", "./outbox", "./_internal/*"]);
     expect(pkg.bin).toEqual({ "open-inbox": "./dist/bin.js" });
   });
 
@@ -26,7 +27,6 @@ describe("the open-inbox package", () => {
     const { postgres, postgresOutbox, migrate } = await import("@dholliday3/open-inbox/pg");
     const { linear, resendInbound, posthog } = await import("@dholliday3/open-inbox/sources");
     const { openOutbox, slackDispatcher } = await import("@dholliday3/open-inbox/outbox");
-    const { eveRuntime, outboxSendTool } = await import("@dholliday3/open-inbox/eve");
     for (const fn of [
       postgres,
       postgresOutbox,
@@ -38,8 +38,6 @@ describe("the open-inbox package", () => {
     ]) {
       expect(fn).toBeTypeOf("function");
     }
-    expect(eveRuntime).toBeTypeOf("function");
-    expect(outboxSendTool).toBeTypeOf("function");
 
     const delivered: string[] = [];
     const inbox = openInbox({

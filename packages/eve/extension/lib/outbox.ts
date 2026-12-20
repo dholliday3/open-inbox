@@ -4,4 +4,4 @@ export {
   resendDispatcher,
   slackDispatcher,
   webhookDispatcher,
-} from "@dholliday3/open-inbox-outbox";
+} from "@dholliday3/open-inbox/outbox";

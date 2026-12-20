@@ -95,22 +95,19 @@ importers:
 
   packages/eve:
     dependencies:
+      '@dholliday3/open-inbox':
+        specifier: workspace:*
+        version: link:../open-inbox
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+    devDependencies:
       '@dholliday3/open-inbox-core':
         specifier: workspace:*
         version: link:../core
       '@dholliday3/open-inbox-outbox':
         specifier: workspace:*
         version: link:../outbox
-      '@dholliday3/open-inbox-postgres':
-        specifier: workspace:*
-        version: link:../postgres
-      '@dholliday3/open-inbox-sources':
-        specifier: workspace:*
-        version: link:../sources
-      pg:
-        specifier: 8.23.1
-        version: 8.23.1
-    devDependencies:
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
@@ -120,15 +117,19 @@ importers:
 
   packages/open-inbox:
     dependencies:
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+    devDependencies:
       '@dholliday3/open-inbox-cli':
         specifier: workspace:*
         version: link:../cli
       '@dholliday3/open-inbox-core':
         specifier: workspace:*
         version: link:../core
-      '@dholliday3/open-inbox-eve':
+      '@dholliday3/open-inbox-fakes':
         specifier: workspace:*
-        version: link:../eve
+        version: link:../../testing/fakes
       '@dholliday3/open-inbox-outbox':
         specifier: workspace:*
         version: link:../outbox
@@ -138,13 +139,9 @@ importers:
       '@dholliday3/open-inbox-sources':
         specifier: workspace:*
         version: link:../sources
-    devDependencies:
-      '@dholliday3/open-inbox-fakes':
-        specifier: workspace:*
-        version: link:../../testing/fakes
-      eve:
-        specifier: 1.0.0
-        version: 1.0.0(ai@7.1.10(zod@4.6.7))(just-bash@3.6.4)(vite@8.4.4(@types/node@22.20.8)(yaml@2.9.1))
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
 
   packages/outbox:
     dependencies:

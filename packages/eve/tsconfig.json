@@ -10,16 +10,7 @@
   "include": ["extension"],
   "references": [
     {
-      "path": "../core"
-    },
-    {
-      "path": "../outbox"
-    },
-    {
-      "path": "../postgres"
-    },
-    {
-      "path": "../sources"
+      "path": "../open-inbox"
     }
   ]
 }

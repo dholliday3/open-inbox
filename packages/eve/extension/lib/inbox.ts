@@ -1,13 +1,7 @@
-import {
-  type Inbox,
-  OpenInboxError,
-  openInbox,
-  type SourcePack,
-  type Storage,
-} from "@dholliday3/open-inbox-core";
-import { type Outbox, openOutbox } from "@dholliday3/open-inbox-outbox";
-import { migrate, postgres, postgresOutbox } from "@dholliday3/open-inbox-postgres";
-import { linear, posthog, resendInbound, standardWebhooks } from "@dholliday3/open-inbox-sources";
+import { type Inbox, OpenInboxError, openInbox, type SourcePack, type Storage } from "@dholliday3/open-inbox";
+import { type Outbox, openOutbox } from "@dholliday3/open-inbox/outbox";
+import { migrate, postgres, postgresOutbox } from "@dholliday3/open-inbox/pg";
+import { linear, posthog, resendInbound, standardWebhooks } from "@dholliday3/open-inbox/sources";
 import pg from "pg";
 import extension from "../extension.js";
 import type { InboxExtensionConfig } from "./config.js";
