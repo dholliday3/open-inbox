@@ -56,6 +56,34 @@ function fakeResend() {
 }
 
 describe("outbox", () => {
+  it("a sweep that finds a recipient busy waits for it, so a message queued mid-send isn't left for the next sweep", async () => {
+    const storage = memoryOutboxStorage();
+    const sent: string[] = [];
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const dispatcher = {
+      kind: "slack",
+      async send(input: { message: { body: string } }) {
+        if (input.message.body === "first") await gate;
+        sent.push(input.message.body);
+        return { providerMessageId: `p-${sent.length}` };
+      },
+    };
+    const open = () =>
+      openOutbox({ storage, destinations: { slack: dispatcher }, pacing: false, startQuiet: false });
+    const [a, b] = [open(), open()];
+    await a.send({ destination: "slack", recipient: "C1", body: "first", idempotencyKey: "k1" });
+    const sweepA = a.sweep();
+    await new Promise((r) => setTimeout(r, 20));
+    await b.send({ destination: "slack", recipient: "C1", body: "second", idempotencyKey: "k2" });
+    const sweepB = b.sweep();
+    setTimeout(release, 150);
+    await Promise.all([sweepA, sweepB]);
+    expect(sent).toEqual(["first", "second"]);
+  });
+
   it("sends a message to an approval destination once, only after a yes", async () => {
     const { outbox, email, clock } = setup();
     const message = await outbox.send({
