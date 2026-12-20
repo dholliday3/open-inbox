@@ -5,7 +5,7 @@
 //   node scripts/bundle-internal.mjs packages/open-inbox
 //
 // It refuses when a private package needs a dependency the published package doesn't declare, so a missing
-// dependency fails the build here rather than an install later.
+// dependency fails the build here rather than an install later. Running it twice gives the same dist.
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
@@ -93,6 +93,14 @@ function rewrite(file) {
   const text = readFileSync(file, "utf8");
   const out = text
     .replace(specifier, (whole, lead, quote, name, sub) => {
+      // Already pointed at a copy by an earlier run (tsc -b emitted nothing new): copy that package again.
+      const again = name === pkg.name && sub?.match(/^\/_internal\/([^/]+)\//)?.[1];
+      if (again) {
+        const original = [...packages.keys()].find((n) => isInternal(n) && short(n) === again);
+        if (!original) throw new Error(`${file} imports ${name}${sub}, which no private package provides.`);
+        copy(original);
+        return whole;
+      }
       if (!isInternal(name)) return whole;
       copy(name);
       // Through the package's own "./_internal/*" export, so the path is right from dist and from src alike

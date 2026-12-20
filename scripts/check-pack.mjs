@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Packs every published package and fails if one would need a private workspace package to install or import:
-// in its dependencies, or in an import anywhere in its files. Run after the build.
+// in its dependencies, or in an import anywhere in its files. It also fails if an import of its own _internal copy
+// names a file the tarball lacks. Run after the build.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -49,6 +50,13 @@ for (const dir of published) {
       if (statSync(path).isDirectory()) walk(path);
       else if (/\.(m?js|d\.m?ts)$/.test(path)) {
         const text = readFileSync(path, "utf8");
+        const self = new RegExp(`["']${manifest.name}/_internal/([^"']+)["']`, "g");
+        for (const [, file] of text.matchAll(self)) {
+          if (!existsSync(join(pkgDir, "dist/_internal", file)))
+            problems.push(
+              `${manifest.name}: ${path.slice(pkgDir.length + 1)} imports _internal/${file}, not packed`,
+            );
+        }
         for (const name of privateNames) {
           if (text.includes(`"${name}"`) || text.includes(`"${name}/`) || text.includes(`'${name}`)) {
             problems.push(`${manifest.name}: ${path.slice(pkgDir.length + 1)} imports private ${name}`);
