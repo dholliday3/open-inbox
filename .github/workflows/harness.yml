@@ -1,0 +1,78 @@
+name: harness
+
+# Packs open-inbox (this checkout), open-memory and open-connect (main), installs them from the tarballs into a
+# Prisma app and a Drizzle app, and runs each app's built eve server against Postgres, directly and through
+# PgBouncer in transaction mode. See harness/README.md.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+jobs:
+  harness:
+    name: ${{ matrix.app }} on eve ${{ matrix.eve }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # The packages are always built with their own dev pin of eve (the oldest they support); only the app's eve
+    # changes, which is what an agent on that release sees. latest warns, never blocks.
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [prisma, drizzle]
+        eve: ["1.0.0", "1.20.0", "latest"]
+    continue-on-error: ${{ matrix.eve == 'latest' }}
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: open-inbox
+      - uses: actions/checkout@v4
+        with:
+          repository: dholliday3/open-memory
+          ref: main
+          path: open-memory
+      - uses: actions/checkout@v4
+        with:
+          repository: dholliday3/open-connect
+          ref: main
+          path: open-connect
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: open-inbox/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: "*/pnpm-lock.yaml"
+      - name: PgBouncer in transaction mode on 6433, for any database name
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq pgbouncer
+          sudo systemctl stop pgbouncer || true
+          mkdir -p /tmp/pgb
+          printf '"postgres" "postgres"\n' > /tmp/pgb/users.txt
+          printf '[databases]\n* = host=127.0.0.1 port=5432 user=postgres password=postgres\n[pgbouncer]\nlisten_addr = 127.0.0.1\nlisten_port = 6433\nauth_type = trust\nauth_file = /tmp/pgb/users.txt\npool_mode = transaction\ndefault_pool_size = 5\nmax_client_conn = 200\nlogfile = /tmp/pgb/pgb.log\npidfile = /tmp/pgb/pgb.pid\n' > /tmp/pgb/pgbouncer.ini
+          pgbouncer -d /tmp/pgb/pgbouncer.ini
+          sleep 1 && PGPASSWORD=postgres psql -h 127.0.0.1 -p 6433 -U postgres -d postgres -c 'select 1'
+      - name: Build and pack the three repos
+        run: node open-inbox/harness/pack.mjs --build --out "$RUNNER_TEMP/packs" open-inbox open-memory open-connect
+      - name: Direct
+        run: >-
+          node open-inbox/harness/run.mjs --app ${{ matrix.app }} --eve ${{ matrix.eve }}
+          --packs "$RUNNER_TEMP/packs" --open-connect open-connect
+          --database-url postgres://postgres:postgres@localhost:5432/postgres
+      - name: Through PgBouncer
+        run: >-
+          node open-inbox/harness/run.mjs --app ${{ matrix.app }} --eve ${{ matrix.eve }}
+          --packs "$RUNNER_TEMP/packs" --open-connect open-connect
+          --database-url postgres://postgres:postgres@localhost:5432/postgres
+          --pooler-url postgres://postgres:postgres@127.0.0.1:6433/postgres
