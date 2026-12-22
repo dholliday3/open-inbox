@@ -4,6 +4,9 @@
   "description": "An always-on inbox and outbox for AI agents, as a library on Postgres.",
   "type": "module",
   "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
   "sideEffects": false,
   "exports": {
     ".": {

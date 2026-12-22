@@ -44,7 +44,7 @@ Taken from an earlier internal agent's spec, R9 (decided 2026-11-22):
 - **Source:** where events come from, for example `linear`, `resend-inbound`, `posthog` or `webhook`. A **source pack** knows how to verify its signature, read its event id, normalise its payload, and suggest a route key.
 - **Event:** one normalised record:
   - `id`, `tenant` (optional), `source` and `sourceEventId`;
-  - `type`, for example `linear.issue.created` or `email.received`;
+  - `type`, for example `linear.issue.created` or `resend.email.received`;
   - `subject`: what it's about, for example `linear:issue:ENG-123`;
   - `actor`: who caused it, if known;
   - `trust`: `internal` (your own systems) or `untrusted` (outside senders, form posts, anything a stranger can write);
@@ -94,7 +94,7 @@ source ──► handler ──► ledger ──► rules ──► triage ─�
 
 ## 4. Order and concurrency
 
-- **One drain per route key at a time,** held by a lease row in `route_locks` (tenant, route key, holder, lease end). A drain takes it with one insert that succeeds only if no live lease exists, renews it every third of the lease while it works, and deletes it when done; a drain that finds it taken returns at once, and a crashed holder's lease runs out (30 s by default). No connection is held during a delivery, and every statement stands alone, so the lock holds behind a transaction-mode pooler (Neon's `-pooler` URL, Supabase on port 6543, PgBouncer). Different keys drain in parallel. The tenant's spend lock is a transaction-scoped advisory lock around one short transaction, which poolers also keep on one server connection.
+- **One drain per route key at a time,** held by a lease row in `route_locks` (tenant, route key, holder, lease end). A drain takes it with one insert that succeeds only if no live lease exists, renews it every third of the lease while it works, and deletes it when done; a drain that finds it taken returns at once, and a crashed holder's lease runs out (30 s by default). A drain that stalled past its lease finds its events taken when it creates the batch, and starts no turn. No connection is held during a delivery, and every statement stands alone, so the lock holds behind a transaction-mode pooler (Neon's `-pooler` URL, Supabase on port 6543, PgBouncer). Different keys drain in parallel. The tenant's spend lock is a transaction-scoped advisory lock around one short transaction, which poolers also keep on one server connection.
 - **Hosts that freeze after the response.** On Vercel a function stops once the response and its `waitUntil` work finish, so a timer armed for the end of a settle window never fires. With `serverless: true`, `handle` hands its work to the request's `waitUntil` and waits out the settle window (and a busy route, and a retry backoff) inside it, up to `maxWaitMs + settleMs`; anything longer is the sweep's.
 - **The ledger is the source of truth.** A wake signal only says "look". The drain always reads what is pending, so a lost wake costs latency, never an event.
 - **A sweep is the safety net.** A periodic sweep drains any key with events due: pending past their window, or failed and due a retry. A route whose drain fails is reported in the sweep's result and doesn't stop the routes after it. On eve, this is an eve schedule.
@@ -171,7 +171,7 @@ eve sends a turn's reply itself. The outbox is for everything else:
 | A replayed webhook | Timestamp skew limits per source, plus the unique `(tenant, source, sourceEventId)` |
 | Prompt injection in an email or form post | The event is marked `untrusted`, and the runtime gets that label with the batch. The runtime should allow no automatic writes in that turn (its tool gate) |
 | An event flood that burns money | Rules drop at the door; triage costs one small call; a spend guard caps turns per route and per source per hour, and holds the rest |
-| Secrets in logs | Payloads are never logged; the ledger stores them with a retention limit; a redaction hook runs before storage |
+| Secrets in logs | Payloads are never logged; a redaction hook runs before storage. The ledger keeps payloads until the app clears them: there is no retention limit yet |
 | One tenant reaching another | Tenant in every key and query, with a refusal test |
 | Lost events | The ledger is written before the 200; the drain reads the ledger, not the wake |
 
@@ -181,9 +181,14 @@ All tables live in one schema (default `open_inbox`), in the app's Postgres or a
 
 | Table | Columns |
 |---|---|
-| `events` | id, tenant, source, source_event_id (unique with tenant and source), type, subject, route_key, trust, urgency, status (`received`, `dropped`, `kept`, `ignored`, `pending`, `delivering`, `delivered`, `failed`, `dead`), reason, rule, occurred_at, received_at, batch_id, attempts, next_attempt_at, payload (jsonb), payload_expires_at |
-| `routes` | tenant, route_key, destination (jsonb), session_id, last_delivered_at, paused, budget used today |
-| `batches` | id, tenant, route_key, event ids, delivered_at, result |
+| `events` | id, tenant, source, source_event_id (unique with tenant and source), type, subject, route_key, trust, urgency, status (`received`, `classifying`, `dropped`, `kept`, `ignored`, `stale`, `pending`, `delivering`, `delivered`, `failed`, `dead`), reason, rule, occurred_at, received_at, batch_id, duplicates, attempts, not_before, actor (jsonb), payload (jsonb), subject_version |
+| `routes` | tenant, route_key, destination (jsonb), session_id, last_delivered_at, paused |
+| `batches` | id, tenant, route_key, event_ids, sources, urgency, status (`delivering`, `delivered`, `failed`, `dead`), attempts, created_at, next_attempt_at, delivered_at, error, session_id |
+| `subject_versions` | tenant, source, subject, version: the newest seen, for the stale check |
+| `rules` | tenant, name, position, rule (jsonb), updated_at |
+| `route_locks` | tenant, route_key, holder, lease_until |
+| `outbox_locks` | tenant, destination, recipient, holder, lease_until |
+| `schema_migrations` | version, name, applied_at |
 | `outbox` | id, tenant, destination, recipient, kind (`message`, `digest`), subject, body, meta (jsonb), urgency, status (`queued`, `waiting_approval`, `held`, `sending`, `sent`, `failed`, `refused`, `declined`, `merged`, `dead`), reason, error, approval, decided_by, not_before, attempts, idempotency_key (unique with tenant), provider_message_id, sent_at, created_at, paced, digest_id, member_ids, duplicates, claim_token, lease_until |
 
 ## 11. Scaling

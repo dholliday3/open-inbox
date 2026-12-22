@@ -191,8 +191,11 @@ export interface Storage {
   pendingEvents(tenant: string, routeKey: string): Promise<InboxEvent[]>;
   /** The route's batch that is `delivering` or `failed`, if any. There is at most one. */
   openBatch(tenant: string, routeKey: string): Promise<Batch | null>;
-  /** Saves the batch and moves its events that are still `pending` to `delivering`. */
-  createBatch(batch: Batch): Promise<void>;
+  /**
+   * Saves the batch and moves its events that are still `pending` to `delivering`. When none is, saves nothing and
+   * returns false: another drain took them after this one's lock ran out.
+   */
+  createBatch(batch: Batch): Promise<boolean>;
   /**
    * Saves the batch's outcome and gives the events still in this batch the same status. A delivered batch is
    * final: a later patch from a drain whose lock ran out does nothing.
@@ -211,8 +214,6 @@ export interface Storage {
    * whose retry is due. Paused routes are left out. Most overdue first, so routes past `limit` aren't starved.
    */
   activeRoutes(now: Date, limit: number): Promise<RouteRef[]>;
-  /** Events that are `received`, or `classifying` with an expired lease, for the sweep. */
-  unclassifiedCount(now: Date): Promise<number>;
   /** When each batch since `since` was created, for one route or one source. */
   batchTimes(tenant: string, since: Date, by: { routeKey: string } | { source: string }): Promise<Date[]>;
   /** The newest `limit` matches (default 100), oldest of them first. */

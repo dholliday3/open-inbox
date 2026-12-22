@@ -1,11 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
 import {
   type Actor,
   type Batch,
   type BatchPatch,
   type BatchQuery,
   type BatchStatus,
+  byTime,
   compareVersions,
   type EventPatch,
   type EventQuery,
@@ -13,8 +13,6 @@ import {
   FINAL_STATUSES,
   type InboxEvent,
   type JsonObject,
-  type LockResult,
-  OpenInboxError,
   type Route,
   type RouteRef,
   type Storage,
@@ -23,6 +21,7 @@ import {
   type Urgency,
 } from "@dholliday3/open-inbox-core";
 import type { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
+import { leaseLock } from "./lease.js";
 import { checkSchemaName, DEFAULT_SCHEMA, quote } from "./schema.js";
 import { transaction } from "./transaction.js";
 
@@ -151,9 +150,6 @@ function toRoute(row: RouteRow): Route {
   };
 }
 
-const byTime = (a: InboxEvent, b: InboxEvent) =>
-  a.occurredAt.getTime() - b.occurredAt.getTime() || a.receivedAt.getTime() - b.receivedAt.getTime();
-
 /** The connection holding a route lock, used by every query `fn` makes so a drain needs one connection. */
 interface Held {
   client: PoolClient;
@@ -189,12 +185,7 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
   const schema = checkSchemaName(options.schema ?? DEFAULT_SCHEMA);
   const s = quote(schema);
   const held = new AsyncLocalStorage<Held>();
-  const lockLeaseMs = options.lockLeaseMs ?? 30_000;
-  if (!Number.isInteger(lockLeaseMs) || lockLeaseMs < 100) {
-    throw new OpenInboxError("config_error", "lockLeaseMs must be a whole number of ms, at least 100.", [
-      "lockLeaseMs",
-    ]);
-  }
+  const routeLock = leaseLock(pool, `${s}.route_locks`, ["tenant", "route_key"], options.lockLeaseMs);
 
   const queryOn =
     (client: Pool | PoolClient): Query =>
@@ -376,42 +367,8 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
       return rowCount === 1;
     },
 
-    async withRouteLock<T>(tenant: string, routeKey: string, fn: () => Promise<T>): Promise<LockResult<T>> {
-      const holder = randomUUID();
-      const key = [tenant, routeKey, holder, lockLeaseMs];
-      const { rowCount } = await pool.query(
-        `insert into ${s}.route_locks as l (tenant, route_key, holder, lease_until)
-         values ($1, $2, $3, now() + $4 * interval '1 millisecond')
-         on conflict (tenant, route_key) do update
-           set holder = excluded.holder, lease_until = excluded.lease_until
-           where l.lease_until <= now()`,
-        key,
-      );
-      if (rowCount !== 1) return { acquired: false };
-      const renew = setInterval(
-        () => {
-          pool
-            .query(
-              `update ${s}.route_locks set lease_until = now() + $4 * interval '1 millisecond'
-               where tenant = $1 and route_key = $2 and holder = $3`,
-              key,
-            )
-            .catch(() => {});
-        },
-        Math.floor(lockLeaseMs / 3),
-      );
-      renew.unref();
-      try {
-        return { acquired: true, value: await fn() };
-      } finally {
-        clearInterval(renew);
-        await pool
-          .query(
-            `delete from ${s}.route_locks where tenant = $1 and route_key = $2 and holder = $3`,
-            key.slice(0, 3),
-          )
-          .catch(() => {});
-      }
+    withRouteLock(tenant, routeKey, fn) {
+      return routeLock([tenant, routeKey], fn);
     },
 
     async withSpendLock<T>(tenant: string, fn: () => Promise<T>): Promise<T> {
@@ -452,7 +409,14 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
     },
 
     async createBatch(batch) {
-      await tx(async (q) => {
+      return tx(async (q) => {
+        // Events first, so a drain that lost them leaves no batch behind.
+        const moved = await q(
+          `update ${s}.events set status = 'delivering', batch_id = $3, not_before = null
+           where tenant = $1 and id = any($2::text[]) and status = 'pending'`,
+          [batch.tenant, batch.eventIds, batch.id],
+        );
+        if (moved.rowCount === 0) return false;
         await q(
           `insert into ${s}.batches (${BATCH_COLUMNS})
            values ($1, $2, $3, $4::text[], $5::text[], $6, $7, $8, $9, $10, $11, $12, $13)`,
@@ -472,11 +436,7 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
             batch.sessionId,
           ],
         );
-        await q(
-          `update ${s}.events set status = 'delivering', batch_id = $3, not_before = null
-           where tenant = $1 and id = any($2::text[]) and status = 'pending'`,
-          [batch.tenant, batch.eventIds, batch.id],
-        );
+        return true;
       });
     },
 
@@ -568,15 +528,6 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
         [now, limit],
       );
       return rows.map((row): RouteRef => ({ tenant: row.tenant, routeKey: row.route_key }));
-    },
-
-    async unclassifiedCount(now) {
-      const { rows } = await query<{ count: string }>(
-        `select count(*) as count from ${s}.events
-         where status in ('received', 'classifying') and (not_before is null or not_before <= $1)`,
-        [now],
-      );
-      return Number(rows[0]?.count ?? 0);
     },
 
     async batchTimes(tenant, since, by) {

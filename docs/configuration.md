@@ -42,9 +42,8 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 | `batch.maxWaitMs` | 30,000 ms, unmeasured | Deliver even if events keep arriving |
 | `batch.maxEvents` | 50, unmeasured | Split a batch bigger than this |
 | `retry` | 5 attempts with backoff (the earlier engine's outbox engine) | For delivery and dispatch |
-| `spend.turnsPerRoutePerHour`, `spend.turnsPerSourcePerHour` | none (off) | Hold and later batch events beyond these. The source budget spans routes, so batches are counted under a per-tenant spend lock while it is set |
+| `spend.turnsPerRoutePerHour`, `spend.turnsPerSourcePerHour` | none (off) | Hold and later batch events beyond these. An event with `urgency: "high"` skips the caps, and `triage` can set that, so a stranger whose text talks triage into "urgent" gets past them. The source budget spans routes, so batches are counted under a per-tenant spend lock while it is set |
 | `tenancy` | off | `{ from: (req) => tenantId }` to turn it on |
-| `retention.payloadDays` | open question in PLAN | How long payloads are kept; metadata is kept longer |
 | `production` | **required** | Refuses `allowUnsigned` when true |
 | `redact` | none | `(event) → event` before storage |
 | `maxBodyBytes` | 1 MiB, unmeasured | A bigger webhook body is refused with `too_large` before it is verified |
@@ -55,6 +54,14 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 | `autoDrain` | `true` | Classify and drain in the same process after `handle` acknowledges. With `false`, only `process`, `drain` and `sweep` do work |
 | `serverless` | `false` | For hosts that freeze a function after it responds (Vercel). `handle` waits out the settle window inside the request's `waitUntil` instead of arming timers; a route still settling after `maxWaitMs + settleMs` goes to the sweep |
 | `clock`, `ids`, `logger` | system clock, random ids, silent | For tests and logging |
+
+**Nothing is deleted yet.** Events with their payloads (email bodies included), batches and outbox messages stay in the schema until you delete them, and there's no retention option. Keep a field out for good with `redact`. To clear old payloads, blank them rather than deleting the rows, which are also the record that stops a resent event from being delivered twice:
+
+```sql
+update open_inbox.events set payload = '{}'
+where status in ('dropped', 'kept', 'ignored', 'stale', 'delivered', 'dead')
+  and received_at < now() - interval '30 days' and payload <> '{}';
+```
 
 ### Source packs
 
@@ -115,7 +122,7 @@ Rules see the event as it arrived, before `enrich`: they can't match an email's 
 
 ### eve extension
 
-`inbox({...})` from `@dholliday3/open-inbox-eve`, in `agent/extensions/<name>.ts`. It takes the inbox's options below plus these; [eve.md](eve.md) walks through it.
+`inbox({...})` from `@dholliday3/open-inbox-eve`, in `agent/extensions/<name>.ts`. It takes these, and every inbox option above except `runtime`, `production` (always true), `autoDrain`, `clock` and `ids`. A name it doesn't know is refused, so a misspelt `spend` can't leave you without a cap; [eve.md](eve.md) walks through it.
 
 | Option | Default | What it does |
 |---|---|---|
@@ -176,6 +183,5 @@ export default outboxSendTool(outbox, { destinations: ["slack"] });
 | `RuntimeAdapter` | eve, callback | another agent runtime |
 | `Dispatcher` | slack, resend, webhook | another delivery channel |
 | `Storage` | memory, Postgres | another database |
-| `Engine` | Postgres; DBOS later | another queue or workflow engine |
 
-**Events:** `inbox.on("received" | "dropped" | "delivered" | "failed" | "sent" | "held", handler)` for telemetry. OpenTelemetry spans are emitted when a tracer is passed.
+**Events:** for telemetry, `inbox.on(name, handler)` with `received`, `duplicate`, `dropped`, `kept`, `ignored`, `stale`, `pending`, `held`, `delivered`, `failed` or `dead`, and `outbox.on(name, handler)` with `queued`, `duplicate`, `refused`, `waiting_approval`, `approved`, `declined`, `held`, `merged`, `sent`, `failed` or `dead`. Both return a function that unsubscribes.

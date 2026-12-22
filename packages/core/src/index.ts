@@ -13,7 +13,7 @@ export {
 } from "./inbox.js";
 export { type Inspection, type InspectQuery, inspectLedger } from "./inspect.js";
 export * from "./interfaces.js";
-export { compareVersions, memoryStorage } from "./memory-storage.js";
+export { byTime, compareVersions, memoryStorage } from "./memory-storage.js";
 export {
   type BatchOptions,
   type InboxOptions,

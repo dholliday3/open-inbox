@@ -51,6 +51,11 @@ export interface InboxExtensionConfig {
   batch?: InboxOptions["batch"];
   retry?: InboxOptions["retry"];
   spend?: InboxOptions["spend"];
+  maxBodyBytes?: InboxOptions["maxBodyBytes"];
+  leases?: InboxOptions["leases"];
+  triageTimeoutMs?: InboxOptions["triageTimeoutMs"];
+  enrichTimeoutMs?: InboxOptions["enrichTimeoutMs"];
+  deliveryTimeoutMs?: InboxOptions["deliveryTimeoutMs"];
   tenancy?: InboxOptions["tenancy"];
   redact?: InboxOptions["redact"];
   logger?: InboxOptions["logger"];
@@ -93,6 +98,38 @@ export interface Issue {
   readonly path?: ReadonlyArray<PropertyKey>;
 }
 
+const KNOWN: Record<keyof InboxExtensionConfig, true> = {
+  databaseUrl: true,
+  pool: true,
+  poolMax: true,
+  storage: true,
+  schema: true,
+  migrate: true,
+  sources: true,
+  destination: true,
+  auth: true,
+  format: true,
+  turnPolicy: true,
+  rules: true,
+  defaultAction: true,
+  triage: true,
+  routeKey: true,
+  batch: true,
+  retry: true,
+  spend: true,
+  maxBodyBytes: true,
+  leases: true,
+  triageTimeoutMs: true,
+  enrichTimeoutMs: true,
+  deliveryTimeoutMs: true,
+  tenancy: true,
+  redact: true,
+  logger: true,
+  serverless: true,
+  outbox: true,
+  onReady: true,
+};
+
 const FUNCTIONS = ["destination", "format", "turnPolicy", "triage", "routeKey", "redact", "onReady"] as const;
 
 /**
@@ -110,6 +147,9 @@ export const configSchema: Schema<InboxExtensionConfig> = {
         return { issues: [{ message: "Pass inbox({ sources, destination, ... })." }] };
       }
       const v = value as Record<string, unknown>;
+      for (const key of Object.keys(v)) {
+        if (!Object.hasOwn(KNOWN, key)) fail(key, `Unknown option "${key}".`);
+      }
       if (typeof v.destination !== "function") {
         fail("destination", "destination is required: (route, events) => ({ channel, target }).");
       }

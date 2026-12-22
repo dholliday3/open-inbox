@@ -64,7 +64,7 @@ expect:
 - an approval;
 - cross-tenant isolation.
 
-**The refusal table** has a row for every code `handle` can return: `bad_signature`, `stale_timestamp`, `unknown_source`, `unsigned_in_production` (at construction), `tenant_mismatch` (unknown tenant and cross-tenant signature), `too_large` and `bad_request`. Over budget is held, not refused (`over-budget-held`). `not_allowed` is for an app's own `beforeSend` hook in the outbox, and `over_budget` is reserved; neither is reachable from `handle`.
+**The refusal table** has a row for every code `handle` can return: `bad_signature`, `stale_timestamp`, `unknown_source`, `unsigned_in_production` (at construction), `tenant_mismatch` (unknown tenant and cross-tenant signature), `too_large` and `bad_request`. Over budget is held, not refused (`over-budget-held`). `not_allowed` is for an app's own `beforeSend` hook in the outbox and isn't reachable from `handle`.
 
 Every bug found anywhere becomes a scenario.
 
