@@ -111,6 +111,43 @@ describe("outbox safety", () => {
     expect((await outbox.inspect()).messages[0]?.notBefore?.toISOString()).toBe("2026-12-18T16:00:00.000Z");
   });
 
+  it("never puts a message whose send failed into a digest once quiet hours have held it", async () => {
+    const clock = new ManualClock(Date.parse("2026-12-18T04:58:00Z")); // 20:58 in Los Angeles
+    const arrived = new Map<string, string>();
+    const losesOneResponse: Dispatcher = {
+      kind: "slack",
+      async send({ message, idempotencyKey }) {
+        arrived.set(idempotencyKey, message.body);
+        if (arrived.size === 1 && message.attempts === 1) throw new Error("socket hang up");
+        return { providerMessageId: "p" };
+      },
+    };
+    const { outbox } = setup(
+      {
+        destinations: { slack: losesOneResponse },
+        approve: undefined,
+        startQuiet: false,
+        quietHours: [{ timeZone: "America/Los_Angeles", start: 21, end: 8 }],
+        retry: { baseMs: 2 * MINUTE },
+      },
+      clock,
+    );
+    const post = (body: string) =>
+      outbox.send({ destination: "slack", recipient: "C1", body, idempotencyKey: body });
+    await post("first");
+    await outbox.sweep();
+    clock.advance(MINUTE);
+    await post("second");
+    await outbox.sweep();
+    await post("third");
+    await outbox.sweep();
+    for (const wait of [2 * MINUTE, HOUR, 12 * HOUR]) {
+      clock.advance(wait);
+      await outbox.sweep();
+    }
+    expect([...arrived.values()]).toEqual(["first", "second", "third"]);
+  });
+
   it("refuses an idempotency key reused for different content", async () => {
     const { outbox } = setup();
     await outbox.send({ destination: "slack", recipient: "C1", body: "hi", idempotencyKey: "same" });

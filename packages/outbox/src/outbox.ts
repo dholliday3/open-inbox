@@ -429,8 +429,9 @@ export function openOutbox(options: OutboxOptions): Outbox {
           continue;
         }
         const passed = await this.screen(m);
-        // Pacing let a failed send through once already. A failed check never got that far.
-        if (passed) (m.status === "failed" ? retries : ready).push(passed);
+        // `error` is a send that failed. Pacing let it through already, and it may have arrived, so it goes again
+        // alone under its own key, never in a digest, even when quiet hours held it since.
+        if (passed) (m.error !== null ? retries : ready).push(passed);
       }
 
       // A person approved each of these as written, so none is paced into a digest they never saw.
