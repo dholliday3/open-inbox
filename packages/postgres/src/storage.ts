@@ -603,7 +603,10 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
       if (q.since !== undefined) add("received_at >= ?", q.since);
       values.push(q.limit ?? 100);
       const { rows } = await query<EventRow>(
-        `select ${EVENT_COLUMNS} from ${s}.events where ${where.join(" and ")} ${EVENT_ORDER} limit $${values.length}`,
+        `select ${EVENT_COLUMNS} from (
+           select ${EVENT_COLUMNS}, seq from ${s}.events where ${where.join(" and ")}
+           order by occurred_at desc, received_at desc, seq desc limit $${values.length}
+         ) newest ${EVENT_ORDER}`,
         values,
       );
       return rows.map(toEvent);
@@ -622,8 +625,10 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
       }
       values.push(q.limit ?? 100);
       const { rows } = await query<BatchRow>(
-        `select ${BATCH_COLUMNS} from ${s}.batches where ${where.join(" and ")}
-         order by created_at, seq limit $${values.length}`,
+        `select ${BATCH_COLUMNS} from (
+           select ${BATCH_COLUMNS}, seq from ${s}.batches where ${where.join(" and ")}
+           order by created_at desc, seq desc limit $${values.length}
+         ) newest order by created_at, seq`,
         values,
       );
       return rows.map(toBatch);

@@ -310,7 +310,9 @@ export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}):
         limit = ` limit $${values.length}`;
       }
       const { rows } = await pool.query<OutboxRow>(
-        `select ${COLUMNS} from ${t} where ${where.join(" and ")} ${ORDER}${limit}`,
+        `select ${COLUMNS} from (
+           select ${COLUMNS}, seq from ${t} where ${where.join(" and ")} order by created_at desc, seq desc${limit}
+         ) newest ${ORDER}`,
         values,
       );
       return rows.map(toMessage);

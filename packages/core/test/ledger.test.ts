@@ -67,6 +67,25 @@ describe("ledger and rules", () => {
     expect(none.status).toBe(403);
   });
 
+  it("inspect shows the newest events within the limit, each with its batch", async () => {
+    const inbox = make({ defaultAction: "deliver" });
+    for (let i = 0; i < 130; i += 1) {
+      await inbox.ingest(
+        incoming(`e${i}`, { subject: `S-${i}`, urgency: "high", occurredAt: new Date(i * 1_000) }),
+        { source: "test" },
+      );
+    }
+    await inbox.process({ limit: 200 });
+    await inbox.sweep({ limit: 200 });
+    const { events, batches } = await inbox.inspect({ limit: 120 });
+    expect([events.length, events[0]?.sourceEventId, events.at(-1)?.sourceEventId]).toEqual([
+      120,
+      "e10",
+      "e129",
+    ]);
+    expect(new Set(batches.map((b) => b.id))).toEqual(new Set(events.map((e) => e.batchId)));
+  });
+
   it("marks an older version of a subject stale", async () => {
     const inbox = make({ defaultAction: "deliver" });
     await inbox.ingest(incoming("new", { subject: "ENG-1", subjectVersion: "2026-12-17T08:00:00.000Z" }), {

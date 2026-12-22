@@ -97,7 +97,7 @@ npx open-inbox replay --event <id> --event <id>          # run rules and deliver
 npx open-inbox rules list                                # rules stored in Postgres; also rules set and rules remove
 ```
 
-Each command takes `--schema` and connects with `DATABASE_URL` (or `--url`, which shows the password in `ps` and shell history). `inspect` and `replay` take `--tenant`, which defaults to `default`; with tenancy on, always pass it. The route key uses Linear's issue UUID, not the `ENG-12` identifier. `inspect` leaves payloads out unless you pass `--payload`.
+Each command takes `--schema` and connects with `DATABASE_URL` (or `--url`, which shows the password in `ps` and shell history). `inspect` and `replay` take `--tenant`, which defaults to `default`; with tenancy on, always pass it. The route key uses Linear's issue UUID, not the `ENG-12` identifier. `inspect` prints the newest 100 matching events (or `--limit`), oldest first, and leaves payloads out unless you pass `--payload`.
 
 ## The idea in one picture
 

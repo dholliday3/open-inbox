@@ -128,7 +128,7 @@ export function memoryOutboxStorage(): OutboxStorage {
             (query.status === undefined || query.status.includes(r.status)),
         )
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-        .slice(0, query.limit ?? Infinity)
+        .slice(-(query.limit ?? rows.size))
         .map(copy);
     },
   };

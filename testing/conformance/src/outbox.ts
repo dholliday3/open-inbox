@@ -214,18 +214,20 @@ export function outboxStorageConformance(
       });
     });
 
-    it("lists with filters and a limit", async () => {
+    it("lists with filters, and the newest within a limit", async () => {
       const s = await make();
       const rows = [
+        sampleMessage(),
         sampleMessage(),
         sampleMessage({ status: "held" }),
         sampleMessage({ destination: "email", recipient: "x@example.com" }),
       ];
       for (const m of rows) await s.insert(m);
-      expect((await s.list({ tenant: "a", status: ["held"] })).map((m) => m.id)).toEqual([rows[1]?.id]);
-      expect((await s.list({ tenant: "a", destination: "email" })).map((m) => m.id)).toEqual([rows[2]?.id]);
-      expect((await s.list({ tenant: "a", recipient: "C1", limit: 1 })).map((m) => m.id)).toEqual([
-        rows[0]?.id,
+      expect((await s.list({ tenant: "a", status: ["held"] })).map((m) => m.id)).toEqual([rows[2]?.id]);
+      expect((await s.list({ tenant: "a", destination: "email" })).map((m) => m.id)).toEqual([rows[3]?.id]);
+      expect((await s.list({ tenant: "a", recipient: "C1", limit: 2 })).map((m) => m.id)).toEqual([
+        rows[1]?.id,
+        rows[2]?.id,
       ]);
     });
   });

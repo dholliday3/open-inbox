@@ -20,7 +20,7 @@ export interface Io {
 const USAGE = `usage: open-inbox <command>
 
   migrate   create or upgrade the Postgres tables
-  inspect   print events as JSON: what arrived, what was decided and why, and the batches they went in
+  inspect   print the newest events as JSON: what arrived, what was decided and why, and their batches
             [--tenant default] [--route <key>] [--source <name>] [--status pending,dead]
             [--event <id>]... [--limit 100] [--payload]
   replay    run rules and delivery again for events that finished (delivered, dropped, kept, dead...)

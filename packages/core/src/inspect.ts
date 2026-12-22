@@ -8,6 +8,7 @@ export interface InspectQuery {
   source?: string;
   status?: EventStatus[];
   eventIds?: string[];
+  /** The newest this many events, oldest of them first. Default 100. */
   limit?: number;
 }
 
@@ -38,7 +39,7 @@ export async function inspectLedger(
     routeKey !== undefined
       ? await storage.listBatches({ tenant, routeKey, limit })
       : batchIds.length > 0
-        ? await storage.listBatches({ tenant, batchIds })
+        ? await storage.listBatches({ tenant, batchIds, limit: batchIds.length })
         : [];
   const route = routeKey !== undefined ? await storage.getRoute(tenant, routeKey) : null;
   return { events, batches, route };

@@ -104,6 +104,6 @@ export interface OutboxStorage {
     recipient: string,
     fn: () => Promise<T>,
   ): Promise<OutboxLockResult<T>>;
-  /** Oldest first. */
+  /** The newest `limit` matches (default all), oldest of them first. */
   list(query: OutboxQuery): Promise<OutboxMessage[]>;
 }
