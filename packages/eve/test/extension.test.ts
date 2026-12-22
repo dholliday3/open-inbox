@@ -22,6 +22,7 @@ describe("the extension's config", () => {
     [{ destination, sources: {}, poolMax: 0 }, "poolMax must be a whole number"],
     [{ destination, sources: {}, migrate: "yes" }, "migrate must be true or false"],
     [{ destination, sources: {}, onReady: "x" }, "onReady must be a function"],
+    [{ destination, sources: {}, spent: { turnsPerRoutePerHour: 6 } }, 'Unknown option "spent"'],
     [null, "Pass inbox("],
     [{ destination, sources: {}, outbox: {} }, "outbox.destinations names at least one"],
     [

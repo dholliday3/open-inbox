@@ -69,4 +69,33 @@ describe("the mounted extension", () => {
       ).status;
     expect([await post("My_app"), await post("other"), await post("../x")]).toEqual([200, 404, 404]);
   });
+
+  it("leaves out a source whose secret isn't set, and serves the ones that have theirs", async () => {
+    const { ready } = await mount({
+      storage: memoryStorage(),
+      sources: { linear: { secret: undefined }, posthog: { secret: "s" } },
+    });
+    const { inbox } = await ready();
+    const status = async (source: string) =>
+      (await inbox?.handle(new Request("https://a.test/", { method: "POST", body: "{}" }), { source }))
+        ?.status;
+    expect([await status("linear"), await status("posthog")]).toEqual([404, 401]);
+  });
+
+  it("tries again after the database was down, and keeps answering a config mistake without trying", async () => {
+    const connect = vi.fn(async () => {
+      throw new Error("connect ECONNREFUSED");
+    });
+    const sources = { linear: { secret: "s" } };
+    const down = await mount({ pool: { connect } as never, sources });
+    await expect(down.ready()).rejects.toThrow("ECONNREFUSED");
+    await expect(down.ready()).rejects.toThrow("ECONNREFUSED");
+    expect(connect).toHaveBeenCalledTimes(2);
+
+    vi.resetModules();
+    const wrong = await mount({ storage: memoryStorage(), sources, batch: { settleMs: -1 } });
+    const first = await wrong.ready().catch((error: unknown) => error);
+    expect(first).toMatchObject({ code: "config_error", fields: ["batch.settleMs"] });
+    expect(await wrong.ready().catch((error: unknown) => error)).toBe(first);
+  });
 });

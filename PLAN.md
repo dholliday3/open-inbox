@@ -49,7 +49,7 @@ It plugs into eve first and works with any runtime through a callback. It needs 
 
 ```
 packages/core        event schema, ledger operations, rules, routing, batching,
-                     the Storage/Engine/RuntimeAdapter/SourcePack interfaces, in-memory storage
+                     the Storage/RuntimeAdapter/SourcePack interfaces, in-memory storage
 packages/postgres    Postgres storage: migrations, lease-row locks, the claim queue
 packages/sources     linear, resend-inbound, posthog, standard-webhooks, timer
 packages/eve         eve custom channel, delivery to sessions, sweep schedule, outbox tool
@@ -70,7 +70,7 @@ Two packages are published. `@dholliday3/open-inbox` re-exports `core`, with sub
 - pnpm 10.28.0, Biome 2.6.11, TypeScript 7.0.2, Vitest 5.1.2;
 - `pnpm check`;
 - GitHub Actions CI;
-- Node `>=22.18`.
+- Node `>=24`, as eve asks.
 
 Pin eve exactly in development, at the oldest release the packages support (1.0.0): the published extension records the eve that built it, and an agent on an older eve refuses it. CI also runs on 1.20.0 and the newest release.
 
@@ -119,7 +119,7 @@ await outbox.send({ destination, recipient, body, urgency, idempotencyKey });
 - `InboxEvent`: design section 2.
 - `SourcePack`: `{ name, verify(req, rawBody), parse(rawBody, headers) → InboxEvent[], routeKey?(event), enrich?(event, ctx) }`.
 - `RuntimeAdapter`: `{ deliver({ batch, events, route, signal }) → { sessionId?, destination? } }`. Throwing retries the same batch; `PermanentDeliveryError` dead-letters it; `DeliveryNotReadyError` waits without using an attempt.
-- `Refusal`: a typed error with `code`, which is one of `bad_signature`, `stale_timestamp`, `unknown_source`, `unsigned_in_production`, `tenant_mismatch` or `over_budget`, and a plain `message` that says what to do.
+- `Refusal`: a typed error with `code`, which is one of `bad_signature`, `stale_timestamp`, `unknown_source`, `unsigned_in_production`, `tenant_mismatch`, `too_large`, `bad_request` or `not_allowed`, and a plain `message` that says what to do.
 
 ## 5. Milestones
 
@@ -150,7 +150,7 @@ Each milestone lands as one pull request with its tests. "Done when" items are n
 
 ### M2. Postgres storage and engine (about 3 days)
 - Migrations for the `open_inbox` schema.
-- Advisory lock per route key, the wake after insert, and the sweep.
+- A lease-row lock per route key, the wake after insert, and the sweep.
 - Batching (`settleMs`, `maxWaitMs`), retries with backoff, and the dead letter.
 - The storage conformance suite, run on memory and Postgres.
 
@@ -266,5 +266,5 @@ Read eve's installed docs first: `node_modules/eve/docs/channels/custom.mdx`, `.
 1. **The inbox channel:** one inbox channel, or a thread per route in the channel the source belongs to. A test channel is used until that's decided.
 2. **Resend inbound:** a custom domain or a Resend address for the agent. A custom domain needs an MX record.
 3. **PostHog signing:** the `posthog` pack supports both a shared-secret header and Standard Webhooks. PostHog's own docs (read 2026-12-17) don't mention signing; only Hookdeck's guide says a destination's signing secret adds `webhook-*` headers. Confirm on a real destination in M6.
-4. **Ledger retention:** how long to keep payloads (a privacy choice); event metadata is kept longer.
+4. **Ledger retention:** how long to keep payloads (a privacy choice); event metadata is kept longer. Until that's decided nothing is deleted, and configuration.md says so.
 5. **Publishing:** the code is MIT-licensed; publishing to npm is the owner's call.
