@@ -3,13 +3,19 @@ name: harness
 # Packs open-inbox (this checkout), open-memory and open-connect (main), installs them from the tarballs into a
 # Prisma app and a Drizzle app, and runs each app's built eve server against Postgres, directly and through
 # PgBouncer in transaction mode. See harness/README.md.
+#
+# Pull requests take open-memory and open-connect at main too, for now: the harness is there to catch the three
+# drifting apart. So a red run here can come from a change in one of those repos. Check their main first.
 on:
   pull_request:
   push:
     branches: [main]
   schedule:
-    - cron: "17 7 * * *"
+    - cron: "17 7 * * 1" # weekly, on the newest eve only: the one leg that can break without a change here
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   harness:
@@ -17,13 +23,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     # The packages are always built with their own dev pin of eve (the oldest they support); only the app's eve
-    # changes, which is what an agent on that release sees. latest warns, never blocks.
+    # changes, which is what an agent on that release sees. latest warns on a change here, and fails the weekly run.
     strategy:
       fail-fast: false
       matrix:
         app: [prisma, drizzle]
-        eve: ["1.0.0", "1.20.0", "latest"]
-    continue-on-error: ${{ matrix.eve == 'latest' }}
+        eve: ${{ fromJSON(github.event_name == 'schedule' && '["latest"]' || '["1.0.0", "1.20.0", "latest"]') }}
+    continue-on-error: ${{ matrix.eve == 'latest' && github.event_name != 'schedule' }}
     services:
       postgres:
         image: postgres:16
