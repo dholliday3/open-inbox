@@ -83,6 +83,7 @@ Design section 11's steps start with a separate Postgres. The design expects the
 | `spend.turnsPerRoutePerHour`, `spend.turnsPerSourcePerHour` | none (off) | none | off until set |
 | The spend window (not an option) | 1 hour | the budgets are per hour | fixed |
 | Classify batch size (not an option) | 10 events per pass | none | unmeasured |
+| Longest route key stored as is (not an option) | 1,024 bytes, then its first 200 characters and a hash | Postgres refuses an index row of about 2.7 KB, and the key shares its rows with a tenant | unmeasured |
 | `triageTimeoutMs` | 10,000 ms | none | unmeasured; the triage eval reports cost, not latency |
 | `enrichTimeoutMs` | 10,000 ms | none | unmeasured |
 | `deliveryTimeoutMs` | 60,000 ms | eve's `send` returns once the turn is queued | unmeasured |
@@ -98,7 +99,7 @@ Design section 11's steps start with a separate Postgres. The design expects the
 | Outbox `digestAfterMs` | 1 hour | the earlier engine's `digestAfterMs` | unmeasured |
 | Outbox `startQuiet` | 5 a day for the first 14 days | design section 7 says start quiet, with no number | unmeasured |
 | Outbox `requiresApproval` | `["email"]` | AGENTS.md: customer email waits for a person's yes | a rule, not a number |
-| Outbox `leaseMs` | 60 s | longer than a provider call with its timeout | unmeasured |
+| Outbox `leaseMs` | 60 s, renewed every third of it while `approve` runs | longer than a provider call with its timeout | unmeasured |
 | Outbox `sendTimeoutMs` | 30 s | half the lease | unmeasured |
 | Outbox `dispatchLimit` | 100 | none | unmeasured |
 
