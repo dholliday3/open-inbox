@@ -67,8 +67,9 @@ export interface Outbox {
   /** Dispatches until nothing due is left. Run it on a schedule. */
   sweep(options?: { limit?: number }): Promise<DispatchSummary>;
   /**
-   * Answers a message in `waiting_approval`. `yes` queues it and dispatches it at once; `no` declines it.
-   * Returns null if the message isn't waiting for an answer (unknown, or already answered).
+   * Answers a message in `waiting_approval`, or one held because `approve` threw. `yes` queues it and dispatches
+   * it at once; `no` declines it. Returns null if the message isn't waiting for an answer (unknown, or already
+   * answered).
    */
   decide(input: {
     tenant?: string;
@@ -801,10 +802,15 @@ export function openOutbox(options: OutboxOptions): Outbox {
     const ok = await storage.update(
       tenant,
       input.id,
-      { status: "waiting_approval" },
-      yes
-        ? { status: "queued", approval: "yes", reason: "approved", decidedBy: input.by ?? null }
-        : { status: "declined", approval: "no", reason: "declined", decidedBy: input.by ?? null },
+      // Held too: `approve` may have reached the person before it threw.
+      { status: ["waiting_approval", "held"], approval: "pending" },
+      {
+        ...(yes
+          ? { status: "queued", approval: "yes", reason: "approved" }
+          : { status: "declined", approval: "no", reason: "declined" }),
+        decidedBy: input.by ?? null,
+        notBefore: null,
+      },
     );
     if (!ok) return null;
     const [message] = await storage.list({ tenant, ids: [input.id] });

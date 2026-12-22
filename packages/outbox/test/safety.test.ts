@@ -188,6 +188,30 @@ describe("outbox safety", () => {
     expect(made.email.calls).toHaveLength(1);
   });
 
+  it.each(["yes", "no"] as const)(
+    "takes a person's %s after approve posted the question and then threw",
+    async (answer) => {
+      let asked = 0;
+      const { outbox, clock, email } = setup({
+        approve: async () => {
+          asked += 1;
+          throw new Error("Slack timed out after posting");
+        },
+      });
+      const { id } = await outbox.send(EMAIL);
+      await outbox.sweep();
+      expect(await outbox.decide({ id, answer, by: "dana" })).toMatchObject({ approval: answer });
+      expect(email.calls).toHaveLength(answer === "yes" ? 1 : 0);
+      clock.advance(HOUR);
+      await outbox.sweep();
+      expect(asked).toBe(1);
+      expect((await outbox.inspect()).messages[0]).toMatchObject({
+        status: answer === "yes" ? "sent" : "declined",
+        decidedBy: "dana",
+      });
+    },
+  );
+
   it("asks again after approve throws, without running beforeSend on its own output", async () => {
     let asked = 0;
     const { outbox, clock, email } = setup({

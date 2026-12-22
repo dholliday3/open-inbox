@@ -25,7 +25,8 @@ export function memoryOutboxStorage(): OutboxStorage {
     );
   const matches = (row: OutboxMessage, expect: OutboxExpectation) =>
     (expect.claimToken === undefined || row.claimToken === expect.claimToken) &&
-    (expect.status === undefined || row.status === expect.status) &&
+    (expect.status === undefined || [expect.status].flat().includes(row.status)) &&
+    (expect.approval === undefined || row.approval === expect.approval) &&
     (expect.attempts === undefined || row.attempts === expect.attempts);
 
   return {

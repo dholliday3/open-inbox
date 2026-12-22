@@ -153,6 +153,11 @@ export function outboxStorageConformance(
         false,
       );
       expect(await s.update("a", m.id, { claimToken: "tok", attempts: 1 }, { status: "sent" })).toBe(false);
+      expect(await s.update("a", m.id, { status: ["held", "sending"] }, { status: "sent" })).toBe(false);
+      expect(await s.update("a", m.id, { status: ["held", "queued"], approval: "yes" }, { body: "x" })).toBe(
+        false,
+      );
+      expect(await s.update("a", m.id, { status: ["held", "queued"], approval: "unchecked" }, {})).toBe(true);
       const patch = {
         status: "sending" as const,
         attempts: 1,

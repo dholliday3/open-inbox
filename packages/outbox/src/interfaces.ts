@@ -1,4 +1,4 @@
-import type { OutboxMessage, OutboxStatus } from "./types.js";
+import type { Approval, OutboxMessage, OutboxStatus } from "./types.js";
 
 export interface DispatchInput {
   message: OutboxMessage;
@@ -53,7 +53,9 @@ export type OutboxPatch = Partial<
 /** Every field given must match the stored row for an update to apply. */
 export interface OutboxExpectation {
   claimToken?: string | null;
-  status?: OutboxStatus;
+  /** The status, or a list to match any of. */
+  status?: OutboxStatus | OutboxStatus[];
+  approval?: Approval;
   attempts?: number;
 }
 

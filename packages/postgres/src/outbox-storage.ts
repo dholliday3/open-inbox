@@ -107,8 +107,12 @@ function expectation(expect: OutboxExpectation, from: number): { sql: string; va
     }
   }
   if (expect.status !== undefined) {
-    values.push(expect.status);
-    parts.push(`status = $${from + values.length - 1}`);
+    values.push([expect.status].flat());
+    parts.push(`status = any($${from + values.length - 1}::text[])`);
+  }
+  if (expect.approval !== undefined) {
+    values.push(expect.approval);
+    parts.push(`approval = $${from + values.length - 1}`);
   }
   if (expect.attempts !== undefined) {
     values.push(expect.attempts);
