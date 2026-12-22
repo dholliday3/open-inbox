@@ -70,8 +70,11 @@ export interface InboxExtensionConfig {
         tenant?: ((ctx: { sessionId: string }) => string) | undefined;
       })
     | undefined;
-  /** Called once the inbox is built, for example to keep a handle for `inspect`. */
-  onReady?: ((built: { inbox: Inbox; outbox: Outbox | undefined }) => void) | undefined;
+  /**
+   * Called once the inbox or outbox is built, on this process's first request, sweep or send. `inbox` is null when no
+   * source has its secret set. To answer an approval, use `mountedOutbox()`, which builds them if nothing has yet.
+   */
+  onReady?: ((built: { inbox: Inbox | null; outbox: Outbox | undefined }) => void) | undefined;
 }
 
 /** The Standard Schema shape eve's `defineExtension` takes. */

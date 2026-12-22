@@ -2,19 +2,13 @@ import type { Outbox } from "@dholliday3/open-inbox/outbox";
 import { defineDynamic } from "eve/tools";
 import extension from "../extension.js";
 import type { InboxExtensionConfig } from "../lib/config.js";
-import { ready } from "../lib/inbox.js";
+import { mountedOutbox } from "../lib/inbox.js";
 import { outboxSendTool } from "../lib/runtime.js";
 
-async function outbox(): Promise<Outbox> {
-  const { outbox } = await ready();
-  if (!outbox) throw new Error("open-inbox has no outbox configured.");
-  return outbox;
-}
-
 const lazy: Pick<Outbox, "send" | "dispatch" | "inspect"> = {
-  send: async (input) => (await outbox()).send(input),
-  dispatch: async (input) => (await outbox()).dispatch(input),
-  inspect: async (input) => (await outbox()).inspect(input),
+  send: async (input) => (await mountedOutbox()).send(input),
+  dispatch: async (input) => (await mountedOutbox()).dispatch(input),
+  inspect: async (input) => (await mountedOutbox()).inspect(input),
 };
 
 let tool: ReturnType<typeof outboxSendTool> | undefined;

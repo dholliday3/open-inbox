@@ -96,6 +96,64 @@ Resend's API keys are either sending-only or full access. Reading received email
 - **Self-hosted.** Run eve with `eve start` (or `node .output/server/index.mjs`) so its schedule runner starts. A process manager that only serves HTTP builds the sweep but never fires it.
 - **Turn the outbox on** with `outbox: { destinations: { slack: slackDispatcher({ token: process.env.SLACK_BOT_TOKEN }) } }`, importing the dispatchers from `@dholliday3/open-inbox-eve/outbox`. The token may be unset at build. A destination that still has none when the agent runs refuses each send and names what's missing. Customer email waits for a person's yes: `approve` is required when a destination requires approval.
 
+### Ask a person before a message goes out
+
+Customer email waits for a person's yes. `approve` posts the question and returns `"pending"`; the button press answers it with `decide`. Slack can send that press to an instance that hasn't served anything yet, so the handler uses `mountedOutbox()`, which builds the mount's outbox if nothing has.
+
+```ts
+// agent/extensions/inbox.ts
+import { resendDispatcher } from "@dholliday3/open-inbox-eve/outbox";
+import { callSlackApi } from "eve/channels/slack";
+
+export default inbox({
+  // ...
+  outbox: {
+    destinations: { email: resendDispatcher({ apiKey: process.env.RESEND_API_KEY, from: "you@example.com" }) },
+    approve: async (message) => {
+      const button = (text: string, answer: "yes" | "no") => ({
+        type: "button",
+        text: { type: "plain_text", text },
+        action_id: `outbox_${answer}`,
+        value: message.id,
+      });
+      const text = `Send this to ${message.recipient}?\n*${message.subject}*\n${message.body}`;
+      const response = await callSlackApi({
+        botToken: process.env.SLACK_BOT_TOKEN,
+        operation: "chat.postMessage",
+        body: {
+          channel: "<approvals channel id>",
+          text,
+          blocks: JSON.stringify([
+            { type: "section", text: { type: "mrkdwn", text } },
+            { type: "actions", elements: [button("Send", "yes"), button("Don't send", "no")] },
+          ]),
+        },
+      });
+      if (!response.ok) throw new Error(`Slack answered ${String(response.error)}`);
+      return "pending";
+    },
+  },
+});
+```
+
+```ts
+// agent/channels/slack.ts
+import { mountedOutbox } from "@dholliday3/open-inbox-eve/outbox";
+import { slackChannel } from "eve/channels/slack";
+
+export default slackChannel({
+  async onInteraction(action) {
+    if (!action.actionId.startsWith("outbox_") || !action.value) return;
+    if (!APPROVERS.has(action.user.id)) return; // your list: anyone in the channel can press a button
+    const outbox = await mountedOutbox();
+    const answer = action.actionId === "outbox_yes" ? "yes" : "no";
+    await outbox.decide({ id: action.value, answer, by: action.user.id });
+  },
+});
+```
+
+`decide` returns `null` when the message was already answered, so a second press, or a question posted twice, does nothing. With `tenancy`, pass the message's `tenant` too.
+
 ## 8. Check it
 
 Deploy, then:

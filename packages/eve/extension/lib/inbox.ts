@@ -5,6 +5,7 @@ import { linear, posthog, resendInbound, standardWebhooks } from "@dholliday3/op
 import pg from "pg";
 import extension from "../extension.js";
 import type { InboxExtensionConfig } from "./config.js";
+import { type MountState, mountedConfig, stateOf } from "./mount.js";
 import { type EveRuntime, eveRuntime, INBOX_AUTH } from "./runtime.js";
 
 export interface Ready {
@@ -20,11 +21,19 @@ const POOL_MAX = 3;
 /** unmeasured: long enough for a cold serverless database to wake, short of a function timeout. */
 const CONNECT_TIMEOUT_MS = 5_000;
 
-let building: Promise<Ready> | undefined;
-let refused: OpenInboxError | undefined;
-let ownPool: pg.Pool | undefined;
-
-const config = () => extension.config as InboxExtensionConfig;
+function config(): InboxExtensionConfig {
+  try {
+    return extension.config as InboxExtensionConfig;
+  } catch {
+    // This copy of the package isn't the one the mount file configured.
+    const mounted = mountedConfig();
+    if (mounted) return mounted;
+    throw new OpenInboxError(
+      "config_error",
+      "open-inbox isn't mounted: default-export inbox({ sources, destination }) from agent/extensions/inbox.ts.",
+    );
+  }
+}
 
 /**
  * Builds the inbox and outbox on first use, from the mount's config: never at load, so `eve build` needs no
@@ -32,43 +41,61 @@ const config = () => extension.config as InboxExtensionConfig;
  * down) is tried again on the next request, on the same pool.
  */
 export function ready(): Promise<Ready> {
-  if (refused) return Promise.reject(refused);
-  building ??= build(config()).catch((error: unknown) => {
-    building = undefined;
-    if (error instanceof OpenInboxError && error.code === "config_error") refused = error;
+  let c: InboxExtensionConfig;
+  try {
+    c = config();
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  const state = stateOf(c);
+  if (state.refused) return Promise.reject(state.refused);
+  state.building ??= build(c, state).catch((error: unknown) => {
+    state.building = undefined;
+    if (error instanceof OpenInboxError && error.code === "config_error") state.refused = error;
     throw error;
   });
-  return building;
+  return state.building;
 }
 
-function pool(c: InboxExtensionConfig): pg.Pool | undefined {
+/**
+ * The outbox the mount file configured, built now if nothing has used it yet. For answering an approval from your own
+ * channel: `(await mountedOutbox()).decide({ id, answer, by })`.
+ */
+export async function mountedOutbox(): Promise<Outbox> {
+  const { outbox } = await ready();
+  if (!outbox) throw new OpenInboxError("config_error", "The open-inbox mount has no outbox.", ["outbox"]);
+  return outbox;
+}
+
+function pool(c: InboxExtensionConfig, state: MountState): pg.Pool {
   if (c.pool) return c.pool;
-  if (c.storage && (!c.outbox || c.outbox.storage)) return undefined;
-  if (ownPool) return ownPool;
+  if (state.pool) return state.pool;
   if (!c.databaseUrl) {
     throw new OpenInboxError("config_error", "open-inbox needs databaseUrl (or pool, or storage).", [
       "databaseUrl",
     ]);
   }
   // A database that can't be reached fails a request in seconds instead of hanging it (pg waits forever by default).
-  ownPool = new pg.Pool({
+  const own = new pg.Pool({
     connectionString: c.databaseUrl,
     max: c.poolMax ?? POOL_MAX,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
   });
   // An idle connection the server or a pooler closes must not take the process down.
-  ownPool.on("error", (error) =>
+  own.on("error", (error) =>
     c.logger?.warn("open-inbox lost an idle database connection", { error: error.name }),
   );
-  return ownPool;
+  state.pool = own;
+  return own;
 }
 
-async function build(c: InboxExtensionConfig): Promise<Ready> {
+async function build(c: InboxExtensionConfig, state: MountState): Promise<Ready> {
   const sources = sourcesFrom(c.sources);
-  const db = sources.length === 0 && !c.outbox ? undefined : pool(c);
+  const needsDb = (sources.length > 0 && !c.storage) || (c.outbox && !c.outbox.storage);
+  const db = needsDb ? pool(c, state) : undefined;
   const schema = c.schema === undefined ? {} : { schema: c.schema };
   // allowNewer: after a rollback the schema can be ahead of this version, and migrations only add.
-  if (db && c.migrate !== false && !(c.storage && c.outbox?.storage)) {
+  if (db && c.migrate !== false) {
     const applied = await migrate(db, { ...schema, allowNewer: true });
     if (applied.length > 0) c.logger?.info("open-inbox migrated", { versions: applied.join(",") });
   }
@@ -89,10 +116,11 @@ async function build(c: InboxExtensionConfig): Promise<Ready> {
       tenant: _t,
       ...options
     } = c.outbox;
-    const store = outboxStorage ?? (db ? postgresOutbox(db, schema) : undefined);
-    if (!store)
-      throw new OpenInboxError("config_error", "outbox needs a storage, or a database.", ["outbox"]);
-    outbox = openOutbox({ ...options, storage: store });
+    outbox = openOutbox({
+      logger: c.logger,
+      ...options,
+      storage: outboxStorage ?? postgresOutbox(db as pg.Pool, schema),
+    });
   }
 
   let inbox: Inbox | null = null;
@@ -120,7 +148,7 @@ async function build(c: InboxExtensionConfig): Promise<Ready> {
       ]),
     });
   }
-  if (inbox) c.onReady?.({ inbox, outbox });
+  if (inbox || outbox) c.onReady?.({ inbox, outbox });
   return { inbox, outbox, runtime };
 }
 

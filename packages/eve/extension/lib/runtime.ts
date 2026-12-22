@@ -88,8 +88,6 @@ export class EveNotBoundError extends DeliveryNotReadyError {
   override name = "EveNotBoundError";
 }
 
-const SOURCE_NAME = /^[a-z0-9][a-z0-9-]*$/;
-
 export function eveRuntime(options: EveRuntimeOptions): EveRuntime {
   const problems: string[] = [];
   if (typeof options?.destination !== "function") problems.push("destination");
@@ -162,9 +160,7 @@ export function eveRuntime(options: EveRuntimeOptions): EveRuntime {
         routes: [
           POST(`${channelPath}/:source`, async (request, ctx) => {
             runtime.bind({ to: ctx.to, attachSession: ctx.attachSession });
-            const source = ctx.params.source ?? "";
-            if (!SOURCE_NAME.test(source)) return new Response("not found", { status: 404 });
-            return inbox.handle(request, { source, waitUntil: ctx.waitUntil });
+            return inbox.handle(request, { source: ctx.params.source ?? "", waitUntil: ctx.waitUntil });
           }),
         ],
       });

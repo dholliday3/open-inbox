@@ -129,8 +129,10 @@ Rules see the event as it arrived, before `enrich`: they can't match an email's 
 | `destination` | **required** | As in the adapter below |
 | `auth` | `INBOX_AUTH`, principal `open-inbox` | Who inbox turns run as |
 | `serverless` | `true` | As in the inbox options; right on Vercel and harmless on a long-running host |
-| `outbox` | none | The outbox's options without `storage` (Postgres by default), plus `toolDestinations` and `allowUrgent` for the `send` tool |
-| `onReady` | none | `({ inbox, outbox }) => void`, once they're built |
+| `outbox` | none | The outbox's options without `storage` (Postgres by default) or `logger` (the mount's by default), plus `toolDestinations` and `allowUrgent` for the `send` tool |
+| `onReady` | none | `({ inbox, outbox }) => void`, once either is built, on the process's first request, sweep or send. `inbox` is null when no source has its secret set |
+
+`mountedOutbox()` from `@dholliday3/open-inbox-eve/outbox` gives your own channels the mount's outbox, for example to answer an approval ([eve.md](eve.md) has the button). It builds the outbox if nothing in the process has yet.
 
 The channel path (`/eve/v1/inbox/:source`) and the sweep's cadence (every minute) are fixed, since eve reads them at build. Override the sweep with `agent/extensions/<name>/schedules/sweep.ts`.
 
