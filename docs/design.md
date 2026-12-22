@@ -84,7 +84,7 @@ source ──► handler ──► ledger ──► rules ──► triage ─�
    - acknowledge at once, then wake the drain for its route key.
 
    Anything slow, such as fetching an email body, happens in the drain, never in the handler.
-2. **Rules.** They run in the drain, in order: first match wins, and the default comes from config. Rules in code come first, then rules stored in Postgres, which change without a deploy. A `drop` or `keep` is recorded with the rule's name, so the log says why. If `enrich` then marks the event untrusted (an email that fails DMARC), the rules decide again on the lowered trust, so a rule for `trust: internal` never delivers a forged sender's mail.
+2. **Rules.** They run in the drain, in order: first match wins, and the default comes from config. Rules in code come first, then rules stored in Postgres, which change without a deploy. A `drop` or `keep` is recorded with the rule's name, so the log says why. If `enrich` then marks the event untrusted (an email that fails DMARC), the rules decide again on the lowered trust, so a rule for `trust: internal` never delivers a forged sender's mail. An event `enrich` could never check counts as untrusted; if the rules then wouldn't deliver it, it's dead-lettered with `enrich_failed`, and a replay checks it again.
 3. **Triage.** Only for events still marked `deliver`, and only if a triage function is configured. It's one small model call, never a full turn. Its answer and reason go in the ledger.
 4. **Route.** The route key comes from the rule, else from the source pack's default.
 5. **Batch.** The drain takes the route key's lock, reads every pending event for it, and delivers them together. The batching window waits for a burst to settle, with a maximum wait so a steady stream still delivers.

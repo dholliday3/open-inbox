@@ -203,6 +203,32 @@ describe("what callers and hooks can't do", () => {
     expect(deliveries[0]?.events[0]).toMatchObject({ trust: "untrusted" });
   });
 
+  it("dead-letters an event only trusted mail's rule wants while enrich is down, and checks it on replay", async () => {
+    let down = true;
+    const pack = {
+      ...testPack(),
+      parse: () => [incoming("a", { trust: "internal" })],
+      enrich: async () => {
+        if (down) throw new Error("provider down");
+        return {};
+      },
+    };
+    const { inbox, clock, deliveries } = make({
+      sources: [pack],
+      defaultAction: "keep",
+      rules: [{ name: "team-mail", match: { trust: "internal" }, then: "deliver" }],
+    });
+    await inbox.handle(request([{ id: "a" }]), { source: "test" });
+    await clock.advance(60_000, inbox);
+    const event = (await inbox.inspect()).events[0];
+    expect(event).toMatchObject({ status: "dead", reason: "enrich_failed" });
+    expect(deliveries).toHaveLength(0);
+    down = false;
+    await inbox.replay({ eventIds: [event?.id as string] });
+    await clock.advance(60_000, inbox);
+    expect(deliveries[0]?.events[0]).toMatchObject({ trust: "internal", rule: "team-mail" });
+  });
+
   it("refuses events a pack or caller gets wrong", async () => {
     const pack = { ...testPack(), parse: () => [incoming("", { occurredAt: new Date("nope") })] };
     const { inbox } = make({ sources: [pack] });

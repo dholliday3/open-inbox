@@ -462,6 +462,11 @@ export function openInbox(options: InboxOptions): Inbox {
         return retryLater("rule_failed", error);
       }
       if (outcome.action !== "deliver") {
+        if (enrichFailed) {
+          // Nobody learned whether the sender is genuine, so it isn't filed as forged: a replay checks again.
+          await finish("dead", { attempts: event.attempts + 1, rule: outcome.rule, reason: "enrich_failed" });
+          return null;
+        }
         return finishWithoutTurn(outcome, { payload: event.payload, trust: event.trust });
       }
     }
