@@ -112,6 +112,7 @@ const isText = (body: unknown, subject: unknown) =>
   !hasNul(body) &&
   (subject === null || typeof subject === "string") &&
   !hasNul(subject);
+const jsonHasNul = (v: unknown) => v !== undefined && JSON.stringify(v).includes("\\u0000");
 const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
 const recipientId = (m: OutboxMessage) => JSON.stringify([m.tenant, m.destination, m.recipient]);
 
@@ -180,8 +181,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
     for (const field of ["destination", "recipient", "body", "subject", "idempotencyKey"] as const) {
       if (hasNul(i[field]) && !bad.includes(field)) bad.push(field);
     }
-    if (isObject(i.meta) && JSON.stringify(i.meta).includes("\\u0000") && !bad.includes("meta"))
-      bad.push("meta");
+    if (isObject(i.meta) && jsonHasNul(i.meta) && !bad.includes("meta")) bad.push("meta");
     if (bad.length > 0) {
       throw new Refusal(
         "bad_request",
@@ -614,7 +614,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
       let content: DigestContent;
       try {
         content = o.formatDigest(members.map((m) => structuredClone(m)));
-        if (!isText(content.body, content.subject)) {
+        if (!isText(content.body, content.subject) || jsonHasNul(content.meta)) {
           throw new Error("formatDigest must return a body, and a subject or null, with no NUL character");
         }
       } catch (error) {
