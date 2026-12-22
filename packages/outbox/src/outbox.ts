@@ -557,7 +557,11 @@ export function openOutbox(options: OutboxOptions): Outbox {
           : answer === "no"
             ? { status: "declined" as const, approval: "no" as const, reason: "declined", ...released }
             : released;
-      if (!(await storage.update(m.tenant, m.id, asking, patch))) return this.decided(m);
+      if (!(await storage.update(m.tenant, m.id, asking, patch))) {
+        // A process that stalled past its lease lost the claim, but the answer a person gave it still counts.
+        if (answer !== "pending") await decide({ tenant: m.tenant, id: m.id, answer });
+        return this.decided(m);
+      }
       const done: OutboxMessage = { ...m, ...mark, ...patch };
       if (answer === "yes") return done;
       if (answer === "no") {

@@ -238,6 +238,41 @@ describe("outbox safety", () => {
     });
   });
 
+  it.each(["yes", "no"] as const)(
+    "keeps the %s a person gave a process that stalled until another one asked again",
+    async (answer) => {
+      const storage = memoryOutboxStorage();
+      const own = { ...storage, withRecipientLock: async (...a: unknown[]) => runLocked(a) };
+      const clock = new ManualClock();
+      let press: (answer: "yes" | "no") => void = () => {};
+      const stalled = setup(
+        {
+          storage: own as typeof storage,
+          clock: { now: () => clock.now(), setTimer: () => () => {} },
+          approve: () =>
+            new Promise((resolve) => {
+              press = resolve;
+            }),
+        },
+        clock,
+      );
+      const other = setup({ storage: own as typeof storage }, clock);
+      await stalled.outbox.send(EMAIL);
+      const dispatching = stalled.outbox.dispatch();
+      await tick();
+      clock.advance(HOUR);
+      expect(await other.outbox.sweep()).toMatchObject({ waitingApproval: 1 });
+      press(answer);
+      await dispatching;
+      await other.outbox.sweep();
+      expect(stalled.email.calls.length + other.email.calls.length).toBe(answer === "yes" ? 1 : 0);
+      expect((await other.outbox.inspect()).messages[0]).toMatchObject({
+        status: answer === "yes" ? "sent" : "declined",
+        approval: answer,
+      });
+    },
+  );
+
   it("doesn't ask twice while approve is still waiting for a person past the lease", async () => {
     const storage = memoryOutboxStorage();
     const clock = new ManualClock();
