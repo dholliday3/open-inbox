@@ -132,6 +132,28 @@ describe("failure handling", () => {
     expect(triaged).toBe(2);
   });
 
+  it("gives the agent no empty turn when a stalled drain's events were delivered by another", async () => {
+    const storage = memoryStorage();
+    const { pendingEvents } = storage;
+    // The first drain's lock runs out while it's stalled, right after it read what's pending.
+    storage.withRouteLock = async (_t, _k, fn) => ({ acquired: true, value: await fn() });
+    let stalled = true;
+    storage.pendingEvents = async (tenant, routeKey) => {
+      const events = await pendingEvents(tenant, routeKey);
+      if (stalled) {
+        stalled = false;
+        await inbox.drain({ routeKey });
+      }
+      return events;
+    };
+    const { inbox, deliveries } = make({ storage, autoDrain: false });
+    await inbox.ingest(incoming("a", { subject: "ENG-1", urgency: "high" }), { source: "test" });
+    await inbox.process();
+    await inbox.drain({ routeKey: "ENG-1" });
+    expect(deliveries.map((d) => d.events.length)).toEqual([1]);
+    expect((await inbox.inspect()).batches).toHaveLength(1);
+  });
+
   it("keeps draining a route after a batch dies", async () => {
     const { inbox, clock, deliveries } = make({
       onDeliver: async (input) => {

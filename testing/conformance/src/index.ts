@@ -87,6 +87,16 @@ async function insert(storage: Storage, ...events: InboxEvent[]): Promise<void> 
   for (const event of events) await storage.insertEvent(event);
 }
 
+/** Saves a batch of one pending event. */
+async function insertBatch(storage: Storage, over: Partial<Batch> = {}): Promise<Batch> {
+  const { tenant = "a", routeKey = "r" } = over;
+  const event = sampleEvent({ tenant, routeKey, status: "pending" });
+  await insert(storage, event);
+  const batch = sampleBatch({ ...over, eventIds: [event.id] });
+  expect(await storage.createBatch(batch)).toBe(true);
+  return batch;
+}
+
 const ids = (events: InboxEvent[]) => events.map((e) => e.id);
 const times = (dates: Date[]) => dates.map((d) => d.getTime()).sort((x, y) => x - y);
 
@@ -361,6 +371,10 @@ export function storageConformance(
       ]);
       expect(await s.openBatch("a", "r")).toEqual(batch);
       expect(await s.pendingEvents("a", "r")).toEqual([]);
+
+      const late = sampleBatch({ routeKey: "r-late", eventIds: [a.id, b.id] });
+      expect(await s.createBatch(late)).toBe(false);
+      expect(await s.listBatches({ tenant: "a" })).toEqual([batch]);
     });
 
     it("settleBatch records the outcome on the batch and on the events still in it", async () => {
@@ -436,12 +450,10 @@ export function storageConformance(
         sampleEvent({ routeKey: "kept", status: "kept", receivedAt: at(1) }),
         sampleEvent({ routeKey: "received", status: "received", receivedAt: at(1) }),
       );
-      await s.createBatch(sampleBatch({ routeKey: "open", createdAt: at(200) }));
-      const failed = sampleBatch({ routeKey: "failed", createdAt: at(1) });
-      await s.createBatch(failed);
+      await insertBatch(s, { routeKey: "open", createdAt: at(200) });
+      const failed = await insertBatch(s, { routeKey: "failed", createdAt: at(1) });
       await s.settleBatch("a", failed.id, outcome(failed, { status: "failed", nextAttemptAt: at(6_000) }));
-      const done = sampleBatch({ routeKey: "done", createdAt: at(1) });
-      await s.createBatch(done);
+      const done = await insertBatch(s, { routeKey: "done", createdAt: at(1) });
       await s.settleBatch("a", done.id, outcome(done, { status: "delivered", deliveredAt: at(1) }));
 
       const key = (r: { tenant: string; routeKey: string }) => `${r.tenant}/${r.routeKey}`;
@@ -476,8 +488,7 @@ export function storageConformance(
     it("lists batch times since a moment, by route or by source", async () => {
       const s = await makeStorage();
       const add = async (routeKey: string, sources: string[], createdAt: Date) => {
-        const batch = sampleBatch({ routeKey, sources, createdAt });
-        await s.createBatch(batch);
+        const batch = await insertBatch(s, { routeKey, sources, createdAt });
         await s.settleBatch("a", batch.id, outcome(batch, { status: "delivered", deliveredAt: createdAt }));
       };
       await add("r1", ["linear"], at(1_000));
@@ -524,10 +535,9 @@ export function storageConformance(
 
     it("lists batches by route and id, oldest first", async () => {
       const s = await makeStorage();
-      const later = sampleBatch({ routeKey: "r1", createdAt: at(2_000), status: "delivered" });
-      const earlier = sampleBatch({ routeKey: "r1", createdAt: at(1_000), status: "dead" });
-      const elsewhere = sampleBatch({ routeKey: "r2", createdAt: at(500) });
-      for (const b of [later, earlier, elsewhere]) await s.createBatch(b);
+      const later = await insertBatch(s, { routeKey: "r1", createdAt: at(2_000), status: "delivered" });
+      const earlier = await insertBatch(s, { routeKey: "r1", createdAt: at(1_000), status: "dead" });
+      const elsewhere = await insertBatch(s, { routeKey: "r2", createdAt: at(500) });
       expect(await s.listBatches({ tenant: "a" })).toEqual([elsewhere, earlier, later]);
       expect(await s.listBatches({ tenant: "a", routeKey: "r1" })).toEqual([earlier, later]);
       expect(await s.listBatches({ tenant: "a", batchIds: [later.id] })).toEqual([later]);

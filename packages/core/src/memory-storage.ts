@@ -181,12 +181,15 @@ export function memoryStorage(): Storage {
     },
 
     async createBatch(batch) {
-      batches.set(batch.id, copy(batch));
-      for (const id of batch.eventIds) {
+      const pending = batch.eventIds.flatMap((id) => {
         const event = eventIn(batch.tenant, id);
-        if (event?.status === "pending")
-          Object.assign(event, { status: "delivering", batchId: batch.id, notBefore: null });
-      }
+        return event?.status === "pending" ? [event] : [];
+      });
+      if (pending.length === 0) return false;
+      batches.set(batch.id, copy(batch));
+      for (const event of pending)
+        Object.assign(event, { status: "delivering", batchId: batch.id, notBefore: null });
+      return true;
     },
 
     async settleBatch(tenant, batchId, patch: BatchPatch) {

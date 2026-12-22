@@ -799,7 +799,7 @@ export function openInbox(options: InboxOptions): Inbox {
         const events = (await storage.getEvents(tenant, open.eventIds))
           .filter((e) => e.batchId === open.id)
           .sort(byTime);
-        if (open.attempts >= o.retry.attempts) {
+        if (events.length === 0 || open.attempts >= o.retry.attempts) {
           await deadLetter(open, events);
           continue;
         }
@@ -859,14 +859,12 @@ export function openInbox(options: InboxOptions): Inbox {
           error: null,
           sessionId: route.sessionId,
         };
-        await storage.createBatch(created);
-        return created;
+        return (await storage.createBatch(created)) ? created : null;
       });
       if (!batch) continue;
       const events = (await storage.getEvents(tenant, batch.eventIds))
         .filter((e) => e.batchId === batch.id)
         .sort(byTime);
-      if (events.length === 0) continue;
       if (events.length !== batch.eventIds.length) batch.eventIds = events.map((e) => e.id);
       const outcome = await deliver(batch, events, route);
       if (outcome === "delivered") delivered += 1;

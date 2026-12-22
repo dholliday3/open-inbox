@@ -452,7 +452,14 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
     },
 
     async createBatch(batch) {
-      await tx(async (q) => {
+      return tx(async (q) => {
+        // Events first, so a drain that lost them leaves no batch behind.
+        const moved = await q(
+          `update ${s}.events set status = 'delivering', batch_id = $3, not_before = null
+           where tenant = $1 and id = any($2::text[]) and status = 'pending'`,
+          [batch.tenant, batch.eventIds, batch.id],
+        );
+        if (moved.rowCount === 0) return false;
         await q(
           `insert into ${s}.batches (${BATCH_COLUMNS})
            values ($1, $2, $3, $4::text[], $5::text[], $6, $7, $8, $9, $10, $11, $12, $13)`,
@@ -472,11 +479,7 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
             batch.sessionId,
           ],
         );
-        await q(
-          `update ${s}.events set status = 'delivering', batch_id = $3, not_before = null
-           where tenant = $1 and id = any($2::text[]) and status = 'pending'`,
-          [batch.tenant, batch.eventIds, batch.id],
-        );
+        return true;
       });
     },
 
