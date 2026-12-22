@@ -9,8 +9,9 @@ import type {
   OutboxStatus,
   OutboxStorage,
 } from "@dholliday3/open-inbox-outbox";
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
 import { checkSchemaName, DEFAULT_SCHEMA, quote } from "./schema.js";
+import { transaction } from "./transaction.js";
 
 export interface PostgresOutboxOptions {
   /** The schema `migrate` made. Default `open_inbox`. */
@@ -133,21 +134,6 @@ export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}):
   const t = `${quote(schema)}.outbox`;
   const locks = `${quote(schema)}.outbox_locks`;
 
-  async function tx<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await pool.connect();
-    try {
-      await client.query("begin");
-      const result = await work(client);
-      await client.query("commit");
-      return result;
-    } catch (error) {
-      await client.query("rollback").catch(() => {});
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
   const insertSql = (onConflict: string) =>
     `insert into ${t} as o (${COLUMNS})
      values (${FIELDS.map(([f], i) => `$${i + 1}${f === "meta" ? "::jsonb" : f === "memberIds" ? "::text[]" : ""}`).join(", ")})
@@ -215,7 +201,7 @@ export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}):
     },
 
     async mergeDigest(digest, memberIds, token) {
-      return tx(async (client) => {
+      return transaction(pool, async (client) => {
         const held = await client.query(
           `select id from ${t} where tenant = $1 and id = any($2::text[]) and claim_token = $3
            ${ORDER} for update`,

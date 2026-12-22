@@ -44,7 +44,7 @@ What the mount does for you:
 |---|---|
 | Webhooks | `POST /eve/v1/inbox/<source>`: `linear`, `resend-inbound`, `posthog`, and the `name` of each `standardWebhooks` entry |
 | Sweep | every minute, inbox and outbox |
-| Tables | created or upgraded in schema `open_inbox` on the first request. Set `migrate: false` if a deploy step runs `npx open-inbox migrate` instead |
+| Tables | created or upgraded in schema `open_inbox` on the first request. Set `migrate: false` if a deploy step runs `npx open-inbox migrate` instead. The database role needs `CREATE` on the database only if the schema doesn't exist yet, and `CREATE` on the schema only when an upgrade adds to it |
 | Build | nothing is built until the first request, so `eve build` needs no secrets. A source whose secret isn't set is left out, and its route answers 404. With no source set, every inbox route answers 404 and the sweep does nothing |
 | Hosting | `serverless` is on: each request waits out its batch's settle window inside eve's `waitUntil`, so nothing depends on a timer outliving the response. This is what Vercel needs, and it's harmless on a long-running host |
 | Postgres | route locks are lease rows, so a direct URL and a pooled one both work, transaction-mode poolers included. The pool it makes from `databaseUrl` has 3 connections (`poolMax`); pass `pool` to use yours |

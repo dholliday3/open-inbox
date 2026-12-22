@@ -1,3 +1,6 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import { callbackRuntime, OpenInboxError } from "@dholliday3/open-inbox-core";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
@@ -35,6 +38,65 @@ describe.skipIf(!databaseUrl)("postgres", () => {
     await expect(migrate(db, { schema })).rejects.toThrow(/newer than this open-inbox knows/);
     expect(await migrate(db, { schema, allowNewer: true })).toEqual([]);
   });
+
+  it("starts under a role that can't create schemas, once the schema exists", async () => {
+    const db = pool(1);
+    const schema = await freshSchema(db);
+    const role = `${schema}_app`;
+    await db.query(`create role "${role}" login password 'app'`);
+    try {
+      await db.query(`grant usage on schema "${schema}" to "${role}"`);
+      await db.query(`grant select on all tables in schema "${schema}" to "${role}"`);
+      const url = new URL(databaseUrl as string);
+      url.username = role;
+      url.password = "app";
+      expect(await migrate(pool(1, url.toString()), { schema })).toEqual([]);
+      await expect(migrate(pool(1, url.toString()), { schema: schemaName() })).rejects.toThrow(
+        /doesn't exist and this role can't create it/,
+      );
+    } finally {
+      await db.query(`drop owned by "${role}"`);
+      await db.query(`drop role "${role}"`);
+    }
+  });
+
+  it.each(["migrate", "createBatch", "withSpendLock", "mergeDigest"])(
+    "keeps the process alive when Postgres drops the connection during %s",
+    async (operation) => {
+      const db = pool(2);
+      const schema = await freshSchema(db);
+      const locker = await db.connect();
+      await locker.query("begin");
+      await locker.query(
+        `lock table ${["schema_migrations", "batches", "events", "outbox"].map((t) => `"${schema}".${t}`).join(", ")}`,
+      );
+      const child = spawn(process.execPath, [
+        "--conditions=open-inbox-source",
+        fileURLToPath(new URL("./lost-connection-child.ts", import.meta.url)),
+        databaseUrl as string,
+        schema,
+        operation,
+      ]);
+      let out = "";
+      let err = "";
+      child.stdout.on("data", (chunk) => (out += String(chunk)));
+      child.stderr.on("data", (chunk) => (err += String(chunk)));
+      const exited = once(child, "exit");
+      let cut = 0;
+      for (let i = 0; i < 200 && cut === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        const { rowCount } = await db.query(
+          "select pg_terminate_backend(pid) from pg_stat_activity where application_name = $1 and wait_event_type = 'Lock'",
+          [`${schema}-${operation}`],
+        );
+        cut = rowCount ?? 0;
+      }
+      await locker.query("rollback");
+      locker.release();
+      const [code] = await exited;
+      expect({ cut, code, out, err }).toEqual({ cut: 1, code: 0, out: "rejected, then 1", err: "" });
+    },
+  );
 
   it("drains on a pool of one connection: a route lock holds no connection", async () => {
     const db = pool();

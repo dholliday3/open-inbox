@@ -1,5 +1,6 @@
 import { OpenInboxError } from "@dholliday3/open-inbox-core";
 import type { Pool, PoolClient } from "pg";
+import { transaction } from "./transaction.js";
 
 /** A schema name open-inbox accepts: lowercase letters, digits and underscores. */
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
@@ -199,7 +200,8 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
 
 /**
  * Creates or upgrades open-inbox's tables in `schema` (default `open_inbox`). Safe to run again, and from
- * several processes at once: they queue on an advisory lock. Returns the versions it applied.
+ * several processes at once: they queue on an advisory lock. Returns the versions it applied. The role needs CREATE
+ * on the database only when the schema doesn't exist yet, and CREATE on the schema only when a migration is due.
  */
 export async function migrate(
   pool: Pool,
@@ -214,31 +216,32 @@ export async function migrate(
 ): Promise<number[]> {
   const schema = checkSchemaName(options.schema ?? DEFAULT_SCHEMA);
   const s = quote(schema);
-  const client: PoolClient = await pool.connect();
-  const applied: number[] = [];
-  try {
-    await client.query("begin");
+  return transaction(pool, async (client) => {
     await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [
       `open-inbox:migrate:${schema}`,
     ]);
-    const existing = await client.query<{ tables: string; ours: string }>(
-      `select (select count(*) from pg_tables where schemaname = $1) as tables,
+    const { rows } = await client.query<{ present: boolean; tables: string; ours: string }>(
+      `select exists (select 1 from pg_namespace where nspname = $1) as present,
+              (select count(*) from pg_tables where schemaname = $1) as tables,
               (select count(*) from pg_tables where schemaname = $1 and tablename = 'schema_migrations') as ours`,
       [schema],
     );
-    const row = existing.rows[0];
-    if (row && Number(row.tables) > 0 && Number(row.ours) === 0) {
+    const found = rows[0] as { present: boolean; tables: string; ours: string };
+    if (Number(found.tables) > 0 && Number(found.ours) === 0) {
       throw new OpenInboxError(
         "config_error",
         `schema "${schema}" already has tables open-inbox didn't make; give open-inbox a schema of its own.`,
         ["schema"],
       );
     }
-    await client.query(`create schema if not exists ${s}`);
-    await client.query(`revoke all on schema ${s} from public`);
-    await client.query(
-      `create table if not exists ${s}.schema_migrations (version integer primary key, name text not null, applied_at timestamptz not null default now())`,
-    );
+    // `if not exists` still needs the right to create, so a role without it only gets this far on a first run.
+    if (!found.present) await createSchema(client, schema);
+    if (Number(found.ours) === 0) {
+      await client.query(`revoke all on schema ${s} from public`);
+      await client.query(
+        `create table ${s}.schema_migrations (version integer primary key, name text not null, applied_at timestamptz not null default now())`,
+      );
+    }
     const done = new Set(
       (await client.query<{ version: number }>(`select version from ${s}.schema_migrations`)).rows.map(
         (r) => r.version,
@@ -247,15 +250,13 @@ export async function migrate(
     const newest = Math.max(0, ...done);
     const known = Math.max(...migrations.map((m) => m.version));
     if (newest > known) {
-      if (options.allowNewer) {
-        await client.query("rollback");
-        return [];
-      }
+      if (options.allowNewer) return [];
       throw new OpenInboxError(
         "storage_error",
         `schema "${schema}" is at version ${newest}, newer than this open-inbox knows (${known}); upgrade open-inbox.`,
       );
     }
+    const applied: number[] = [];
     for (const m of migrations) {
       if (done.has(m.version)) continue;
       await client.query(m.sql.replaceAll("$s", s));
@@ -265,12 +266,19 @@ export async function migrate(
       ]);
       applied.push(m.version);
     }
-    await client.query("commit");
     return applied;
+  });
+}
+
+async function createSchema(client: PoolClient, schema: string): Promise<void> {
+  try {
+    await client.query(`create schema ${quote(schema)}`);
   } catch (error) {
-    await client.query("rollback").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
+    if ((error as { code?: unknown }).code !== "42501") throw error;
+    throw new OpenInboxError(
+      "config_error",
+      `schema "${schema}" doesn't exist and this role can't create it. Create it for the role (create schema ${schema} authorization <role>), or grant the role CREATE on the database.`,
+      ["schema"],
+    );
   }
 }

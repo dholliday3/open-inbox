@@ -24,6 +24,7 @@ import {
 } from "@dholliday3/open-inbox-core";
 import type { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
 import { checkSchemaName, DEFAULT_SCHEMA, quote } from "./schema.js";
+import { transaction } from "./transaction.js";
 
 export interface PostgresOptions {
   /** The schema holding open-inbox's tables. Default `open_inbox`. Create it with `migrate`. */
@@ -206,18 +207,6 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
     return result;
   }
 
-  async function transaction<T>(client: PoolClient, work: (q: Query) => Promise<T>): Promise<T> {
-    await client.query("begin");
-    try {
-      const result = await work(queryOn(client));
-      await client.query("commit");
-      return result;
-    } catch (error) {
-      await client.query("rollback").catch(() => {});
-      throw error;
-    }
-  }
-
   const query: Query = (text, values) => {
     const h = held.getStore();
     if (h?.open) return onHeld(h, () => h.client.query(text, values));
@@ -240,12 +229,7 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
         }
       });
     }
-    const client = await pool.connect();
-    try {
-      return await transaction(client, work);
-    } finally {
-      client.release();
-    }
+    return transaction(pool, (client) => work(queryOn(client)));
   }
 
   return {
@@ -433,15 +417,11 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
     async withSpendLock<T>(tenant: string, fn: () => Promise<T>): Promise<T> {
       const key = JSON.stringify(["open-inbox-spend", schema, tenant]);
       // A transaction-scoped lock: poolers keep a transaction on one server connection, so this holds behind them.
-      const client = await pool.connect();
-      let lost: Error | undefined;
-      try {
-        await client.query("begin");
+      return transaction(pool, async (client) => {
         await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
         const own: Held = { client, open: true, queue: Promise.resolve() };
-        let value: T;
         try {
-          value = await held.run(own, fn);
+          return await held.run(own, fn);
         } finally {
           let last: Promise<unknown>;
           do {
@@ -450,18 +430,7 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
           } while (last !== own.queue);
           own.open = false;
         }
-        // An aborted transaction answers `commit` with ROLLBACK and no error.
-        const done = await client.query("commit");
-        if (done.command !== "COMMIT") throw new Error("open-inbox's spend lock transaction rolled back");
-        return value;
-      } catch (error) {
-        await client.query("rollback").catch((e: Error) => {
-          lost = e;
-        });
-        throw error;
-      } finally {
-        client.release(lost ?? false);
-      }
+      });
     },
 
     async pendingEvents(tenant, routeKey) {
