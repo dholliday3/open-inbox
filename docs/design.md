@@ -99,7 +99,7 @@ source ──► handler ──► ledger ──► rules ──► triage ─�
 - **The ledger is the source of truth.** A wake signal only says "look". The drain always reads what is pending, so a lost wake costs latency, never an event.
 - **A sweep is the safety net.** A periodic sweep drains any key with events due: pending past their window, or failed and due a retry. A route whose drain fails is reported in the sweep's result and doesn't stop the routes after it. On eve, this is an eve schedule.
 - **Events arriving during a turn** for the same route are delivered with the runtime's queue policy by default (eve's `turnPolicy: "queue"`), so they become the next turn. A rule can mark an event urgent to steer the running turn instead.
-- **Ordering inside a batch** is by `occurredAt`, then `receivedAt`. Sources that retry late (Linear can) are checked against the subject's last seen `updatedAt`, so a stale event can't overwrite a newer one.
+- **Ordering inside a batch** is by `occurredAt`, then `receivedAt`. Sources that retry late (Linear can) are checked against the subject's last seen `updatedAt`, so a stale event can't overwrite a newer one. An event someone replays skips that check.
 
 ## 5. Runtimes and engines
 

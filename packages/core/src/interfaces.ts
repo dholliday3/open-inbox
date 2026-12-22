@@ -218,8 +218,9 @@ export interface Storage {
   listEvents(query: EventQuery): Promise<InboxEvent[]>;
   listBatches(query: BatchQuery): Promise<Batch[]>;
   /**
-   * For replay: events in a final status go back to `received`, with batch, rule, reason, hold and attempts
-   * cleared. Events still in flight are left alone. Returns how many were reset.
+   * For replay: events in a final status go back to `received`, with batch, rule, reason, hold, attempts and subject
+   * version cleared, so a newer event on the subject doesn't make them stale. Events still in flight are left
+   * alone. Returns how many were reset.
    */
   resetEvents(tenant: string, ids: string[]): Promise<number>;
 }

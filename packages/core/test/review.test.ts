@@ -217,6 +217,27 @@ describe("what callers and hooks can't do", () => {
     expect((await inbox.inspect()).events).toHaveLength(0);
   });
 
+  it("replays an event even when a newer one about the same subject has arrived since", async () => {
+    let down = true;
+    const { inbox, clock, deliveries } = make({
+      retry: { attempts: 1 },
+      onDeliver: () => {
+        if (down) throw new Error("runtime down");
+      },
+    });
+    await inbox.ingest(incoming("created", { subject: "ENG-1", subjectVersion: "1" }), { source: "test" });
+    await clock.advance(2_000, inbox);
+    down = false;
+    await inbox.ingest(incoming("updated", { subject: "ENG-1", subjectVersion: "2" }), { source: "test" });
+    await clock.advance(2_000, inbox);
+    const created = (await inbox.inspect()).events.find((e) => e.sourceEventId === "created");
+    expect(created?.status).toBe("dead");
+    await inbox.replay({ eventIds: [created?.id as string] });
+    await clock.advance(2_000, inbox);
+    expect(deliveries.at(-1)?.events.map((e) => e.sourceEventId)).toEqual(["created"]);
+    expect((await inbox.inspect()).events.map((e) => e.status)).toEqual(["delivered", "delivered"]);
+  });
+
   it("doesn't replay events still in flight", async () => {
     const { inbox } = make();
     const { accepted } = await inbox.ingest(incoming("a", { subject: "ENG-1" }), { source: "test" });

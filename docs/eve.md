@@ -117,7 +117,7 @@ Deploy, then:
    DATABASE_URL=... npx open-inbox inspect --status dead
    ```
 
-If a batch goes `dead`, `inspect` shows its error. After you fix the cause, `npx open-inbox replay --event <id>` sends that event again on the next sweep.
+If a batch goes `dead`, `inspect` shows its error. After you fix the cause, `npx open-inbox replay --event <id>` sends that event again on the next sweep, even if a newer event about the same issue has arrived since.
 
 ## Using it with Prisma or Drizzle
 

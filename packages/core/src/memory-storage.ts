@@ -311,6 +311,7 @@ export function memoryStorage(): Storage {
           reason: null,
           notBefore: null,
           attempts: 0,
+          subjectVersion: null,
         });
         count += 1;
       }

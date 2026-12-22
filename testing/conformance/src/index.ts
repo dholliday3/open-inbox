@@ -561,7 +561,7 @@ export function storageConformance(
       expect((await s.getRoute("a", "r"))?.destination).toEqual({ channelId: "C2" });
     });
 
-    it("resets events for replay: received again, with batch, rule, reason, hold and attempts cleared", async () => {
+    it("resets events for replay: received again, with batch, rule, reason, hold, attempts and version cleared", async () => {
       const s = await makeStorage();
       const e = sampleEvent({
         status: "dead",
@@ -571,6 +571,7 @@ export function storageConformance(
         notBefore: at(1),
         attempts: 3,
         routeKey: "r",
+        subjectVersion: "2026-12-17T08:00:00.000Z",
       });
       await insert(s, e);
       const live = sampleEvent({ status: "classifying" });
@@ -578,7 +579,16 @@ export function storageConformance(
       expect(await s.resetEvents("a", [e.id, live.id, "missing"])).toBe(1);
       expect((await s.getEvents("a", [live.id]))[0]?.status).toBe("classifying");
       expect(await s.getEvents("a", [e.id])).toEqual([
-        { ...e, status: "received", batchId: null, rule: null, reason: null, notBefore: null, attempts: 0 },
+        {
+          ...e,
+          status: "received",
+          batchId: null,
+          rule: null,
+          reason: null,
+          notBefore: null,
+          attempts: 0,
+          subjectVersion: null,
+        },
       ]);
     });
   });

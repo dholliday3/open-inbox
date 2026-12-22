@@ -633,7 +633,8 @@ export function postgres(pool: Pool, options: PostgresOptions = {}): Storage {
       if (ids.length === 0) return 0;
       const result = await query(
         `update ${s}.events
-         set status = 'received', batch_id = null, rule = null, reason = null, not_before = null, attempts = 0
+         set status = 'received', batch_id = null, rule = null, reason = null, not_before = null, attempts = 0,
+           subject_version = null
          where tenant = $1 and id = any($2::text[]) and status = any($3::text[])`,
         [tenant, ids, FINAL_STATUSES],
       );
