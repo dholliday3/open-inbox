@@ -91,6 +91,27 @@ describe("linear", () => {
     expect((await inbox.inspect({ routeKey: ISSUE })).events).toHaveLength(1);
   });
 
+  it("keeps two different updates that share an updatedAt, and still drops a resend of either", async () => {
+    const inbox = openInbox({
+      storage: memoryStorage(),
+      sources: [pack],
+      runtime: callbackRuntime(async () => {}),
+      production: true,
+      clock: fixedClock(),
+      autoDrain: false,
+    });
+    const labelled = { updatedFrom: { labelIds: [] } };
+    const assigned = { updatedFrom: { assigneeId: null } };
+    for (const change of [labelled, assigned, labelled]) {
+      await inbox.handle(fake.issueUpdated({}, { at: NOW, ...change }), { source: "linear" });
+    }
+    const { events } = await inbox.inspect({ routeKey: ISSUE });
+    expect(events.map((e) => [e.payload.updatedFrom, e.duplicates])).toEqual([
+      [labelled.updatedFrom, 1],
+      [assigned.updatedFrom, 0],
+    ]);
+  });
+
   it("marks a late retry older than the issue's last updatedAt stale, and delivers only the newer", async () => {
     const deliveries: DeliveryInput[] = [];
     const inbox = openInbox({

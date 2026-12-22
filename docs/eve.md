@@ -158,7 +158,7 @@ The extension is a thin layer over `@dholliday3/open-inbox-eve/runtime` (`eveRun
 
 ## What to watch for
 
-- **Linear:** retries are deduped on the webhook id, entity, action, id and `updatedAt`, because Linear doesn't document whether a retry keeps its delivery id.
+- **Linear:** retries are deduped on the webhook id, entity, action, id, `updatedAt` and what changed (`updatedFrom`), because Linear doesn't document whether a retry keeps its delivery id.
 - **Resend:** the webhook carries metadata only; the body comes from Resend's received-emails API. If threads open with no body, check the API key's access.
 - **PostHog:** its webhook destination isn't documented to sign, so this uses the shared header. Events are untrusted by default; pass `trust: "internal"` only for a destination that forwards your own server's events.
 - **A retry from the sweep after a cold start.** eve lends `attachSession` to requests, not schedules. A batch that a cold instance's sweep retries on a route that already has a session starts a new conversation instead of continuing it. Most batches deliver from their own request, so this is rare.

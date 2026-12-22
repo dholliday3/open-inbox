@@ -1,5 +1,5 @@
 // Format: Linear developer docs, "Webhooks" (https://linear.app/developers/webhooks).
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import {
   type Actor,
   DEFAULTS,
@@ -48,6 +48,12 @@ function actorOf(body: JsonObject): Actor | undefined {
   // Linear's actor is a user, an OAuth client or an integration; only users are people.
   if (kind) actor.isBot = kind.toLowerCase() !== "user";
   return actor;
+}
+
+/** Linear leaves `updatedAt` alone on some changes, so two updates can share one; what changed tells them apart. */
+function changeKey(body: JsonObject): string {
+  if (body.updatedFrom === undefined) return "";
+  return `:${createHash("sha256").update(JSON.stringify(body.updatedFrom)).digest("hex").slice(0, 16)}`;
 }
 
 /** Linear workspace webhooks (Issue, Comment and the rest), signed with HMAC-SHA256 in `Linear-Signature`. */
@@ -119,7 +125,9 @@ export function linear(options: LinearOptions): SourcePack {
       const webhookId = text(body, "webhookId");
       const event: IncomingEvent = {
         sourceEventId:
-          webhookId && id && updatedAt ? `${webhookId}:${entity}:${action}:${id}:${updatedAt}` : delivery,
+          webhookId && id && updatedAt
+            ? `${webhookId}:${entity}:${action}:${id}:${updatedAt}${changeKey(body)}`
+            : delivery,
         type: `linear.${kind}.${PAST[action] ?? action}`,
         // Intake integrations and bots post outside text: only a person's change is internal.
         trust: actor && !actor.isBot ? "internal" : "untrusted",

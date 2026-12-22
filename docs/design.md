@@ -126,7 +126,7 @@ Each pack is a small module: verify, read the event id, normalise, suggest a rou
 
 | Pack | Verify | Event id | Route key default | Enrich (in the drain) | Trust |
 |---|---|---|---|---|---|
-| `linear` | HMAC-SHA256 of the raw body, hex, in `Linear-Signature`; reject `webhookTimestamp` more than 60 s off | webhook id, entity, action, id and `updatedAt`; `Linear-Delivery` when those are missing | `linear:issue:<issue id>` | none | internal for a person's change; untrusted for a bot's or one with no actor |
+| `linear` | HMAC-SHA256 of the raw body, hex, in `Linear-Signature`; reject `webhookTimestamp` more than 60 s off | webhook id, entity, action, id, `updatedAt` and a hash of `updatedFrom`; `Linear-Delivery` when those are missing | `linear:issue:<issue id>` | none | internal for a person's change; untrusted for a bot's or one with no actor |
 | `resend-inbound` | Svix (`svix-id`, `svix-timestamp`, `svix-signature`) | `data.email_id` | the email thread: `References` / `In-Reply-To`, else the message id | fetch the body and attachment list from Resend's received-emails API (the webhook carries metadata only) | untrusted, unless the sender's domain is in an allow-list and DMARC passes; untrusted whenever enrich can't check it |
 | `posthog` | a shared-secret header set in the destination's config, or Standard Webhooks signing if PostHog sends it | the event's `uuid` | from config, for example `posthog:<event>:<business id>` | none | untrusted unless configured |
 | `standard-webhooks` | the Standard Webhooks spec (`webhook-id`, `webhook-timestamp`, `webhook-signature`) | `webhook-id` | from config | none | from config |
