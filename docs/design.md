@@ -84,12 +84,12 @@ source ──► handler ──► ledger ──► rules ──► triage ─�
    - acknowledge at once, then wake the drain for its route key.
 
    Anything slow, such as fetching an email body, happens in the drain, never in the handler.
-2. **Rules.** They run in the drain, in order: first match wins, and the default comes from config. Rules in code come first, then rules stored in Postgres, which change without a deploy. A `drop` or `keep` is recorded with the rule's name, so the log says why.
+2. **Rules.** They run in the drain, in order: first match wins, and the default comes from config. Rules in code come first, then rules stored in Postgres, which change without a deploy. A `drop` or `keep` is recorded with the rule's name, so the log says why. If `enrich` then marks the event untrusted (an email that fails DMARC), the rules decide again on the lowered trust, so a rule for `trust: internal` never delivers a forged sender's mail. An event `enrich` could never check counts as untrusted; if the rules then wouldn't deliver it, it's dead-lettered with `enrich_failed`, and a replay checks it again.
 3. **Triage.** Only for events still marked `deliver`, and only if a triage function is configured. It's one small model call, never a full turn. Its answer and reason go in the ledger.
 4. **Route.** The route key comes from the rule, else from the source pack's default.
 5. **Batch.** The drain takes the route key's lock, reads every pending event for it, and delivers them together. The batching window waits for a burst to settle, with a maximum wait so a steady stream still delivers.
 6. **Deliver.** The runtime adapter sends the batch to the route's destination with an idempotency key equal to the batch id, so a retried delivery reaches the agent once. The route records the session.
-7. **Settle.** The batch is marked delivered once the runtime accepts it. Failures retry with backoff, and dead-letter after a limit.
+7. **Settle.** The batch is marked delivered once the runtime accepts it. Failures retry with backoff, and dead-letter after a limit. An event that can't be classified, or whose outcome can't be saved, does the same.
 8. **Outbox.** What the agent sends outside its reply goes into the outbox, which a dispatcher sends under the policies in section 7.
 
 ## 4. Order and concurrency
@@ -97,9 +97,9 @@ source ──► handler ──► ledger ──► rules ──► triage ─�
 - **One drain per route key at a time,** held by a lease row in `route_locks` (tenant, route key, holder, lease end). A drain takes it with one insert that succeeds only if no live lease exists, renews it every third of the lease while it works, and deletes it when done; a drain that finds it taken returns at once, and a crashed holder's lease runs out (30 s by default). No connection is held during a delivery, and every statement stands alone, so the lock holds behind a transaction-mode pooler (Neon's `-pooler` URL, Supabase on port 6543, PgBouncer). Different keys drain in parallel. The tenant's spend lock is a transaction-scoped advisory lock around one short transaction, which poolers also keep on one server connection.
 - **Hosts that freeze after the response.** On Vercel a function stops once the response and its `waitUntil` work finish, so a timer armed for the end of a settle window never fires. With `serverless: true`, `handle` hands its work to the request's `waitUntil` and waits out the settle window (and a busy route, and a retry backoff) inside it, up to `maxWaitMs + settleMs`; anything longer is the sweep's.
 - **The ledger is the source of truth.** A wake signal only says "look". The drain always reads what is pending, so a lost wake costs latency, never an event.
-- **A sweep is the safety net.** A periodic sweep drains any key with events due: pending past their window, or failed and due a retry. On eve, this is an eve schedule.
+- **A sweep is the safety net.** A periodic sweep drains any key with events due: pending past their window, or failed and due a retry. A route whose drain fails is reported in the sweep's result and doesn't stop the routes after it. On eve, this is an eve schedule.
 - **Events arriving during a turn** for the same route are delivered with the runtime's queue policy by default (eve's `turnPolicy: "queue"`), so they become the next turn. A rule can mark an event urgent to steer the running turn instead.
-- **Ordering inside a batch** is by `occurredAt`, then `receivedAt`. Sources that retry late (Linear can) are checked against the subject's last seen `updatedAt`, so a stale event can't overwrite a newer one.
+- **Ordering inside a batch** is by `occurredAt`, then `receivedAt`. Sources that retry late (Linear can) are checked against the subject's last seen `updatedAt`, so a stale event can't overwrite a newer one. An event someone replays skips that check.
 
 ## 5. Runtimes and engines
 
@@ -126,7 +126,7 @@ Each pack is a small module: verify, read the event id, normalise, suggest a rou
 
 | Pack | Verify | Event id | Route key default | Enrich (in the drain) | Trust |
 |---|---|---|---|---|---|
-| `linear` | HMAC-SHA256 of the raw body, hex, in `Linear-Signature`; reject `webhookTimestamp` more than 60 s off | webhook id, entity, action, id and `updatedAt`; `Linear-Delivery` when those are missing | `linear:issue:<issue id>` | none | internal for a person's change; untrusted for a bot's or one with no actor |
+| `linear` | HMAC-SHA256 of the raw body, hex, in `Linear-Signature`; reject `webhookTimestamp` more than 60 s off | webhook id, entity, action, id, `updatedAt` and a hash of `updatedFrom`; `Linear-Delivery` when those are missing | `linear:issue:<issue id>` | none | internal for a person's change; untrusted for a bot's or one with no actor |
 | `resend-inbound` | Svix (`svix-id`, `svix-timestamp`, `svix-signature`) | `data.email_id` | the email thread: `References` / `In-Reply-To`, else the message id | fetch the body and attachment list from Resend's received-emails API (the webhook carries metadata only) | untrusted, unless the sender's domain is in an allow-list and DMARC passes; untrusted whenever enrich can't check it |
 | `posthog` | a shared-secret header set in the destination's config, or Standard Webhooks signing if PostHog sends it | the event's `uuid` | from config, for example `posthog:<event>:<business id>` | none | untrusted unless configured |
 | `standard-webhooks` | the Standard Webhooks spec (`webhook-id`, `webhook-timestamp`, `webhook-signature`) | `webhook-id` | from config | none | from config |
@@ -150,7 +150,7 @@ eve sends a turn's reply itself. The outbox is for everything else:
   4. pacing (at most N per recipient per period, with the rest held);
   5. digest (held items merge into one message once the hold ends).
 - **Delivery:** a dispatcher per destination kind: Slack, email through Resend, a webhook. It uses the provider's idempotency key where there is one. Delivery is at least once: a provider that accepts a request but loses the response may see a retry, which the idempotency key absorbs where the provider supports it.
-- **Failures:** retry with backoff; dead-letter after a limit, visible in the ledger view.
+- **Failures:** retry with backoff; dead-letter after a limit, visible in the ledger view. A crash counts as an attempt, whether it hit the send or the ask for approval, and either is picked up again once the claim's lease runs out. One recipient's failure never holds up another's messages.
 - **Start quiet.** The article's advice: a new destination starts with a low daily budget, raised when people find the messages useful.
 
 ## 8. Tenancy

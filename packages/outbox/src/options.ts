@@ -49,7 +49,10 @@ export interface OutboxOptions {
   destinations: Record<string, Dispatcher>;
   /** Destination names or dispatcher kinds that wait for a person's yes. Default `["email"]`. */
   requiresApproval?: string[];
-  /** Required when any configured destination requires approval. */
+  /**
+   * Required when any configured destination requires approval. Called again for the same message if it throws, or
+   * if the process stops while it runs, so make it safe to repeat.
+   */
   approve?: (message: OutboxMessage) => Promise<ApprovalAnswer>;
   quietHours?: QuietHours[];
   /** Default 1 per 15 minutes per recipient (the earlier engine's pacingMs). `false` turns pacing and digests off. */

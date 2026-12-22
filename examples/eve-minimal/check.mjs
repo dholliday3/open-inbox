@@ -1,5 +1,5 @@
 // Checks the built agent the way a deploy would run it: node .output/server/index.mjs.
-// 1. No secrets: the inbox route answers 404. 2. With them: a forged webhook gets 401, a signed one 200,
+// 1. No webhook secret: the inbox route answers 404. 2. With them: a forged webhook gets 401, a signed one 200,
 // the tables are created on first use, and the event is delivered from inside the request.
 // Needs OPEN_INBOX_TEST_DATABASE_URL (a pooler URL works).
 import { spawn } from "node:child_process";
@@ -13,7 +13,8 @@ const secret = "lin_wh_check_secret";
 
 async function serve(port, env) {
   const clean = { ...process.env };
-  for (const key of ["DATABASE_URL", "LINEAR_WEBHOOK_SECRET", "INBOX_SCHEMA"]) delete clean[key];
+  for (const key of ["DATABASE_URL", "LINEAR_WEBHOOK_SECRET", "INBOX_SCHEMA", "SLACK_BOT_TOKEN"])
+    delete clean[key];
   const child = spawn(process.execPath, [".output/server/index.mjs"], {
     env: { ...clean, PORT: String(port), ...env },
     stdio: ["ignore", "pipe", "pipe"],
@@ -37,7 +38,7 @@ function expect(what, actual, wanted) {
   console.log(`ok: ${what}`);
 }
 
-const bare = await serve(4391, {});
+const bare = await serve(4391, { DATABASE_URL: url, INBOX_SCHEMA: schema });
 try {
   expect("no secret, route answers", (await post(4391, "{}", {})).status, 404);
 } finally {

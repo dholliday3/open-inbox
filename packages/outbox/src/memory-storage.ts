@@ -25,7 +25,8 @@ export function memoryOutboxStorage(): OutboxStorage {
     );
   const matches = (row: OutboxMessage, expect: OutboxExpectation) =>
     (expect.claimToken === undefined || row.claimToken === expect.claimToken) &&
-    (expect.status === undefined || row.status === expect.status) &&
+    (expect.status === undefined || [expect.status].flat().includes(row.status)) &&
+    (expect.approval === undefined || row.approval === expect.approval) &&
     (expect.attempts === undefined || row.attempts === expect.attempts);
 
   return {
@@ -53,6 +54,7 @@ export function memoryOutboxStorage(): OutboxStorage {
         const due = row.notBefore === null || row.notBefore.getTime() <= t;
         const claimable =
           row.status === "sending" ||
+          (row.status === "waiting_approval" && row.claimToken !== null) ||
           ((row.status === "queued" || row.status === "held" || row.status === "failed") && due);
         if (!claimable) continue;
         row.claimToken = token;
@@ -128,7 +130,7 @@ export function memoryOutboxStorage(): OutboxStorage {
             (query.status === undefined || query.status.includes(r.status)),
         )
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-        .slice(0, query.limit ?? Infinity)
+        .slice(-(query.limit ?? rows.size))
         .map(copy);
     },
   };

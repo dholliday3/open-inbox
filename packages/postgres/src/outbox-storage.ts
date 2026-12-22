@@ -9,8 +9,9 @@ import type {
   OutboxStatus,
   OutboxStorage,
 } from "@dholliday3/open-inbox-outbox";
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
 import { checkSchemaName, DEFAULT_SCHEMA, quote } from "./schema.js";
+import { transaction } from "./transaction.js";
 
 export interface PostgresOutboxOptions {
   /** The schema `migrate` made. Default `open_inbox`. */
@@ -106,8 +107,12 @@ function expectation(expect: OutboxExpectation, from: number): { sql: string; va
     }
   }
   if (expect.status !== undefined) {
-    values.push(expect.status);
-    parts.push(`status = $${from + values.length - 1}`);
+    values.push([expect.status].flat());
+    parts.push(`status = any($${from + values.length - 1}::text[])`);
+  }
+  if (expect.approval !== undefined) {
+    values.push(expect.approval);
+    parts.push(`approval = $${from + values.length - 1}`);
   }
   if (expect.attempts !== undefined) {
     values.push(expect.attempts);
@@ -132,21 +137,6 @@ export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}):
   }
   const t = `${quote(schema)}.outbox`;
   const locks = `${quote(schema)}.outbox_locks`;
-
-  async function tx<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await pool.connect();
-    try {
-      await client.query("begin");
-      const result = await work(client);
-      await client.query("commit");
-      return result;
-    } catch (error) {
-      await client.query("rollback").catch(() => {});
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
 
   const insertSql = (onConflict: string) =>
     `insert into ${t} as o (${COLUMNS})
@@ -173,7 +163,7 @@ export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}):
         `with picked as (
            select tenant, id from ${t}
            where (lease_until is null or lease_until <= $1)
-             and (status = 'sending'
+             and (status = 'sending' or (status = 'waiting_approval' and claim_token is not null)
                   or (status in ('queued', 'held', 'failed') and (not_before is null or not_before <= $1)))
              and ($4::text is null or tenant = $4)
              and ($5::text[] is null or id = any($5::text[]))
@@ -215,7 +205,7 @@ export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}):
     },
 
     async mergeDigest(digest, memberIds, token) {
-      return tx(async (client) => {
+      return transaction(pool, async (client) => {
         const held = await client.query(
           `select id from ${t} where tenant = $1 and id = any($2::text[]) and claim_token = $3
            ${ORDER} for update`,
@@ -324,7 +314,9 @@ export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}):
         limit = ` limit $${values.length}`;
       }
       const { rows } = await pool.query<OutboxRow>(
-        `select ${COLUMNS} from ${t} where ${where.join(" and ")} ${ORDER}${limit}`,
+        `select ${COLUMNS} from (
+           select ${COLUMNS}, seq from ${t} where ${where.join(" and ")} order by created_at desc, seq desc${limit}
+         ) newest ${ORDER}`,
         values,
       );
       return rows.map(toMessage);

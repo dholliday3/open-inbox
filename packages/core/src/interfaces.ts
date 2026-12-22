@@ -215,11 +215,14 @@ export interface Storage {
   unclassifiedCount(now: Date): Promise<number>;
   /** When each batch since `since` was created, for one route or one source. */
   batchTimes(tenant: string, since: Date, by: { routeKey: string } | { source: string }): Promise<Date[]>;
+  /** The newest `limit` matches (default 100), oldest of them first. */
   listEvents(query: EventQuery): Promise<InboxEvent[]>;
+  /** The newest `limit` matches (default 100), oldest of them first. */
   listBatches(query: BatchQuery): Promise<Batch[]>;
   /**
-   * For replay: events in a final status go back to `received`, with batch, rule, reason, hold and attempts
-   * cleared. Events still in flight are left alone. Returns how many were reset.
+   * For replay: events in a final status go back to `received`, with batch, rule, reason, hold, attempts and subject
+   * version cleared, so a newer event on the subject doesn't make them stale. Events still in flight are left
+   * alone. Returns how many were reset.
    */
   resetEvents(tenant: string, ids: string[]): Promise<number>;
 }

@@ -281,7 +281,7 @@ export function memoryStorage(): Storage {
             (query.since === undefined || e.receivedAt.getTime() >= query.since.getTime()),
         )
         .sort(byTime)
-        .slice(0, query.limit ?? 100)
+        .slice(-(query.limit ?? 100))
         .map(copy);
     },
 
@@ -295,7 +295,7 @@ export function memoryStorage(): Storage {
             (query.routeKey === undefined || b.routeKey === query.routeKey),
         )
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-        .slice(0, query.limit ?? 100)
+        .slice(-(query.limit ?? 100))
         .map(copy);
     },
 
@@ -311,6 +311,7 @@ export function memoryStorage(): Storage {
           reason: null,
           notBefore: null,
           attempts: 0,
+          subjectVersion: null,
         });
         count += 1;
       }

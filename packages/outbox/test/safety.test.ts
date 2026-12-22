@@ -8,6 +8,7 @@ import {
   type OutboxOptions,
   openOutbox,
   quietUntil,
+  resendDispatcher,
   slackDispatcher,
   webhookDispatcher,
 } from "../src/index.js";
@@ -25,6 +26,20 @@ function setup(extra: Partial<OutboxOptions> = {}, clock = new ManualClock()) {
   });
   return { clock, slack, email, outbox };
 }
+
+const EMAIL = {
+  destination: "email",
+  recipient: "pro@example.com",
+  subject: "S",
+  body: "B",
+  idempotencyKey: "email-1",
+};
+
+/** A recipient lock that a stopped process no longer holds. */
+const runLocked = async (args: unknown[]) => ({
+  acquired: true as const,
+  value: await (args[3] as () => Promise<unknown>)(),
+});
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -96,6 +111,43 @@ describe("outbox safety", () => {
     expect((await outbox.inspect()).messages[0]?.notBefore?.toISOString()).toBe("2026-12-18T16:00:00.000Z");
   });
 
+  it("never puts a message whose send failed into a digest once quiet hours have held it", async () => {
+    const clock = new ManualClock(Date.parse("2026-12-18T04:58:00Z")); // 20:58 in Los Angeles
+    const arrived = new Map<string, string>();
+    const losesOneResponse: Dispatcher = {
+      kind: "slack",
+      async send({ message, idempotencyKey }) {
+        arrived.set(idempotencyKey, message.body);
+        if (arrived.size === 1 && message.attempts === 1) throw new Error("socket hang up");
+        return { providerMessageId: "p" };
+      },
+    };
+    const { outbox } = setup(
+      {
+        destinations: { slack: losesOneResponse },
+        approve: undefined,
+        startQuiet: false,
+        quietHours: [{ timeZone: "America/Los_Angeles", start: 21, end: 8 }],
+        retry: { baseMs: 2 * MINUTE },
+      },
+      clock,
+    );
+    const post = (body: string) =>
+      outbox.send({ destination: "slack", recipient: "C1", body, idempotencyKey: body });
+    await post("first");
+    await outbox.sweep();
+    clock.advance(MINUTE);
+    await post("second");
+    await outbox.sweep();
+    await post("third");
+    await outbox.sweep();
+    for (const wait of [2 * MINUTE, HOUR, 12 * HOUR]) {
+      clock.advance(wait);
+      await outbox.sweep();
+    }
+    expect([...arrived.values()]).toEqual(["first", "second", "third"]);
+  });
+
   it("refuses an idempotency key reused for different content", async () => {
     const { outbox } = setup();
     await outbox.send({ destination: "slack", recipient: "C1", body: "hi", idempotencyKey: "same" });
@@ -132,6 +184,280 @@ describe("outbox safety", () => {
       approval: "yes",
       decidedBy: "daniel",
     });
+  });
+
+  it("keeps a person's no when approve throws after they pressed it", async () => {
+    let outbox: ReturnType<typeof setup>["outbox"] | undefined;
+    let asked = 0;
+    const made = setup({
+      approve: async (message) => {
+        asked += 1;
+        await outbox?.decide({ id: message.id, answer: "no", by: "dana" });
+        throw new Error("Slack timed out after posting");
+      },
+    });
+    outbox = made.outbox;
+    await outbox.send(EMAIL);
+    for (let i = 0; i < 3; i += 1) {
+      await outbox.sweep();
+      made.clock.advance(HOUR);
+    }
+    expect(asked).toBe(1);
+    expect(made.email.calls).toHaveLength(0);
+    expect((await outbox.inspect()).messages[0]).toMatchObject({
+      status: "declined",
+      approval: "no",
+      decidedBy: "dana",
+    });
+  });
+
+  it("sends at once on a person's yes when approve throws after they pressed it", async () => {
+    let outbox: ReturnType<typeof setup>["outbox"] | undefined;
+    const made = setup({
+      approve: async (message) => {
+        await outbox?.decide({ id: message.id, answer: "yes" });
+        throw new Error("Slack timed out after posting");
+      },
+    });
+    outbox = made.outbox;
+    await outbox.send(EMAIL);
+    await outbox.sweep();
+    expect(made.email.calls).toHaveLength(1);
+  });
+
+  it.each(["yes", "no"] as const)(
+    "takes a person's %s after approve posted the question and then threw",
+    async (answer) => {
+      let asked = 0;
+      const { outbox, clock, email } = setup({
+        approve: async () => {
+          asked += 1;
+          throw new Error("Slack timed out after posting");
+        },
+      });
+      const { id } = await outbox.send(EMAIL);
+      await outbox.sweep();
+      expect(await outbox.decide({ id, answer, by: "dana" })).toMatchObject({ approval: answer });
+      expect(email.calls).toHaveLength(answer === "yes" ? 1 : 0);
+      clock.advance(HOUR);
+      await outbox.sweep();
+      expect(asked).toBe(1);
+      expect((await outbox.inspect()).messages[0]).toMatchObject({
+        status: answer === "yes" ? "sent" : "declined",
+        decidedBy: "dana",
+      });
+    },
+  );
+
+  it("asks again after approve throws, without running beforeSend on its own output", async () => {
+    let asked = 0;
+    const { outbox, clock, email } = setup({
+      beforeSend: async (message) => ({ ...message, body: `${message.body} [signed]` }),
+      approve: async () => {
+        asked += 1;
+        if (asked === 1) throw new Error("Slack is down");
+        return "yes";
+      },
+    });
+    await outbox.send(EMAIL);
+    await outbox.sweep();
+    clock.advance(HOUR);
+    await outbox.sweep();
+    expect(email.calls.map((c) => c.message.body)).toEqual(["B [signed]"]);
+  });
+
+  it("asks again when the process stopped while asking, a limited number of times", async () => {
+    const storage = memoryOutboxStorage();
+    const clock = new ManualClock();
+    let asked = 0;
+    const stopped = () => {
+      // A process of its own: its lock and its timers die with it.
+      const own = { ...storage, withRecipientLock: async (...a: unknown[]) => runLocked(a) };
+      return setup(
+        {
+          storage: own as typeof storage,
+          retry: { attempts: 3 },
+          clock: { now: () => clock.now(), setTimer: () => () => {} },
+          approve: () => {
+            asked += 1;
+            return new Promise(() => {});
+          },
+        },
+        clock,
+      ).outbox;
+    };
+    await stopped().send(EMAIL);
+    for (let i = 0; i < 5; i += 1) {
+      void stopped().dispatch();
+      await tick();
+      clock.advance(HOUR);
+    }
+    expect(asked).toBe(3);
+    expect((await stopped().inspect()).messages[0]).toMatchObject({
+      status: "dead",
+      reason: "retries_exhausted",
+    });
+  });
+
+  it.each(["yes", "no"] as const)(
+    "keeps the %s a person gave a process that stalled until another one asked again",
+    async (answer) => {
+      const storage = memoryOutboxStorage();
+      const own = { ...storage, withRecipientLock: async (...a: unknown[]) => runLocked(a) };
+      const clock = new ManualClock();
+      let press: (answer: "yes" | "no") => void = () => {};
+      const stalled = setup(
+        {
+          storage: own as typeof storage,
+          clock: { now: () => clock.now(), setTimer: () => () => {} },
+          approve: () =>
+            new Promise((resolve) => {
+              press = resolve;
+            }),
+        },
+        clock,
+      );
+      const other = setup({ storage: own as typeof storage }, clock);
+      await stalled.outbox.send(EMAIL);
+      const dispatching = stalled.outbox.dispatch();
+      await tick();
+      clock.advance(HOUR);
+      expect(await other.outbox.sweep()).toMatchObject({ waitingApproval: 1 });
+      press(answer);
+      await dispatching;
+      await other.outbox.sweep();
+      expect(stalled.email.calls.length + other.email.calls.length).toBe(answer === "yes" ? 1 : 0);
+      expect((await other.outbox.inspect()).messages[0]).toMatchObject({
+        status: answer === "yes" ? "sent" : "declined",
+        approval: answer,
+      });
+    },
+  );
+
+  it("doesn't ask twice while approve is still waiting for a person past the lease", async () => {
+    const storage = memoryOutboxStorage();
+    const clock = new ManualClock();
+    let asked = 0;
+    let press: (answer: "yes") => void = () => {};
+    const approve = () => {
+      asked += 1;
+      return new Promise<"yes">((resolve) => {
+        press = resolve;
+      });
+    };
+    const { outbox, email } = setup({ storage, approve }, clock);
+    const other = { ...storage, withRecipientLock: async (...a: unknown[]) => runLocked(a) };
+    const second = setup({ storage: other as typeof storage, approve }, clock);
+    await outbox.send(EMAIL);
+    const dispatching = outbox.dispatch();
+    await tick();
+    for (let i = 0; i < 10; i += 1) {
+      clock.advance(20_000);
+      await tick();
+      expect((await second.outbox.dispatch()).claimed).toBe(0);
+    }
+    press("yes");
+    await dispatching;
+    expect(asked).toBe(1);
+    expect(email.calls).toHaveLength(1);
+  });
+
+  it("dead-letters a message whose process stops during every send", async () => {
+    const storage = memoryOutboxStorage();
+    const clock = new ManualClock();
+    let posts = 0;
+    const own = { ...storage, withRecipientLock: async (...a: unknown[]) => runLocked(a) };
+    const stopped = () =>
+      setup(
+        {
+          storage: own as typeof storage,
+          retry: { attempts: 3 },
+          clock: { now: () => clock.now(), setTimer: () => () => {} },
+          approve: undefined,
+          destinations: {
+            slack: {
+              kind: "slack",
+              send: () => {
+                posts += 1;
+                return new Promise(() => {});
+              },
+            },
+          },
+        },
+        clock,
+      ).outbox;
+    await stopped().send({ destination: "slack", recipient: "C1", body: "hi", idempotencyKey: "s1" });
+    for (let i = 0; i < 6; i += 1) {
+      void stopped().dispatch();
+      await tick();
+      clock.advance(HOUR);
+    }
+    expect(posts).toBe(3);
+    expect((await stopped().inspect()).messages[0]).toMatchObject({
+      status: "dead",
+      reason: "retries_exhausted",
+    });
+  });
+
+  it("still paces a backlog that built up while beforeSend was failing", async () => {
+    let down = true;
+    const { outbox, clock, slack } = setup({
+      startQuiet: false,
+      beforeSend: async (message) => {
+        if (down) throw new Error("db down");
+        return message;
+      },
+    });
+    for (let i = 0; i < 5; i += 1) {
+      await outbox.send({ destination: "slack", recipient: "C1", body: `m${i}`, idempotencyKey: `p${i}` });
+    }
+    await outbox.sweep();
+    down = false;
+    clock.advance(MINUTE);
+    await outbox.sweep();
+    expect(slack.calls).toHaveLength(1);
+    expect((await outbox.inspect({ status: ["held"] })).messages.map((m) => m.reason)).toEqual(
+      Array(4).fill("pacing"),
+    );
+  });
+
+  it("keeps sending to others while formatDigest throws, and dead-letters the digest's messages", async () => {
+    const { outbox, clock, slack } = setup({
+      startQuiet: false,
+      retry: { attempts: 2 },
+      formatDigest: () => {
+        throw new Error("template bug");
+      },
+    });
+    const post = (recipient: string, body: string) =>
+      outbox.send({ destination: "slack", recipient, body, idempotencyKey: `${recipient}-${body}` });
+    for (const body of ["a0", "a1", "a2"]) await post("A", body);
+    await outbox.sweep();
+    clock.advance(2 * HOUR);
+    await post("B", "b0");
+    await outbox.sweep();
+    expect(slack.calls.map((c) => c.message.body)).toEqual(["a0", "b0"]);
+    clock.advance(MINUTE);
+    await outbox.sweep();
+    expect((await outbox.inspect({ recipient: "A", status: ["dead"] })).messages).toMatchObject([
+      { body: "a1", reason: "check_failed", error: "Error: template bug" },
+      { body: "a2", reason: "check_failed" },
+    ]);
+  });
+
+  it("carries on with other recipients when storage fails for one", async () => {
+    const storage = memoryOutboxStorage();
+    const { sentTimes } = storage;
+    storage.sentTimes = async (tenant, destination, recipient, since) => {
+      if (recipient === "A") throw new Error("connection reset");
+      return sentTimes(tenant, destination, recipient, since);
+    };
+    const { outbox, slack } = setup({ storage });
+    for (const recipient of ["A", "B"]) {
+      await outbox.send({ destination: "slack", recipient, body: recipient, idempotencyKey: recipient });
+    }
+    expect(await outbox.sweep()).toMatchObject({ claimed: 2, sent: 1, errors: 1 });
+    expect(slack.calls.map((c) => c.message.body)).toEqual(["B"]);
   });
 
   it("never merges approved emails into a digest", async () => {
@@ -223,6 +549,59 @@ function jsonFetch(answer: unknown, status = 200) {
   };
   return { fetch, requests };
 }
+
+describe("a dispatcher whose secret isn't set", () => {
+  it("can be built, as at build time, and refuses at send with the setting to fix", async () => {
+    const outbox = openOutbox({
+      storage: memoryOutboxStorage(),
+      destinations: {
+        slack: slackDispatcher({ token: undefined }),
+        email: resendDispatcher({ apiKey: "", from: undefined }),
+        hook: webhookDispatcher({ url: undefined, secret: undefined }),
+      },
+      approve: async () => "pending",
+    });
+    for (const [destination, fields] of [
+      ["slack", ["destinations.slack.token"]],
+      ["email", ["destinations.email.apiKey", "destinations.email.from"]],
+      ["hook", ["destinations.hook.url", "destinations.hook.secret"]],
+    ] as const) {
+      await expect(
+        outbox.send({ destination, recipient: "r", body: "b", idempotencyKey: destination }),
+      ).rejects.toMatchObject({ code: "config_error", fields });
+    }
+    expect((await outbox.inspect()).messages).toEqual([]);
+  });
+});
+
+describe("a deploy that lost a secret", () => {
+  it("keeps what was queued, asks nobody, and sends it once the secret is back", async () => {
+    const storage = memoryOutboxStorage();
+    const clock = new ManualClock();
+    const { fetch, requests } = jsonFetch({ ok: true, ts: "1.2" });
+    let asked = 0;
+    const deploy = (token: string | undefined) =>
+      openOutbox({
+        storage,
+        clock,
+        destinations: { slack: slackDispatcher({ token, fetch }) },
+        requiresApproval: ["slack"],
+        approve: async () => {
+          asked += 1;
+          return "yes";
+        },
+      });
+    await deploy("xoxb-1").send({ destination: "slack", recipient: "C1", body: "b", idempotencyKey: "1" });
+    for (let i = 0; i < 10; i += 1) {
+      expect(await deploy(undefined).sweep()).toMatchObject({ claimed: 1, errors: 1 });
+      clock.advance(MINUTE);
+    }
+    expect(asked).toBe(0);
+    await deploy("xoxb-1").sweep();
+    expect(requests).toHaveLength(1);
+    expect((await deploy("xoxb-1").inspect()).messages[0]).toMatchObject({ status: "sent", attempts: 1 });
+  });
+});
 
 describe("slackDispatcher", () => {
   const message = { recipient: "C1", body: "hi", meta: null } as never;

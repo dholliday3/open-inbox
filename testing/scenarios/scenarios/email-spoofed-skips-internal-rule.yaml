@@ -1,0 +1,20 @@
+id: email-spoofed-skips-internal-rule
+description: A rule for internal mail doesn't wake the agent for mail that forges a trusted domain; a real colleague's mail does.
+sources: [resend-inbound]
+trustedDomains: [example.test]
+defaultAction: keep
+rules:
+  - { name: staff-mail, match: { trust: internal }, then: deliver, urgency: high }
+timeline:
+  - { at: 0s, webhook: { source: resend-inbound, fixture: email, id: real, from: "Ann <ann@example.test>" } }
+  - {
+      at: 0s,
+      webhook:
+        { source: resend-inbound, fixture: email, id: fake, from: "Ann <ann@example.test>", spoof: true },
+    }
+expect:
+  deliveries:
+    - { route: "email:thread:real", events: [real], trust: internal }
+  ledger:
+    real: { status: delivered, trust: internal, rule: staff-mail, urgency: high }
+    fake: { status: kept, trust: untrusted, rule: null, urgency: normal, reason: default_action }

@@ -44,7 +44,7 @@ export default inbox({
   destination: () => ({ channel: slack, target: { channelId: "C0INBOX" } }),
   rules: [{ name: "urgent-bugs", match: { type: "linear.issue.created", "payload.data.priority": 1 }, then: "deliver" }],
   defaultAction: "keep", // quiet by default: unmatched events are kept, not delivered
-  outbox: { destinations: { slack: slackDispatcher({ token: process.env.SLACK_BOT_TOKEN! }) } },
+  outbox: { destinations: { slack: slackDispatcher({ token: process.env.SLACK_BOT_TOKEN }) } },
 });
 ```
 
@@ -52,7 +52,7 @@ That's the whole setup. The extension:
 
 - serves `POST /eve/v1/inbox/<source>` and sweeps every minute;
 - creates its tables in their own schema (`open_inbox`) on the first request;
-- builds nothing until that request, so `eve build` runs with no secrets, and a source whose secret isn't set is left out (its route answers 404);
+- builds nothing until that request, so `eve build` runs with no secrets, a source whose secret isn't set is left out (its route answers 404), and an outbox destination without one refuses to send;
 - waits out each batch's settle window inside the request's `waitUntil`, so on Vercel a batch is delivered before the function freezes;
 - takes route locks as lease rows, so a pooled URL works, transaction-mode poolers included (Neon's `-pooler`, Supabase on 6543);
 - runs inbox turns as their own principal, `open-inbox`: map it in your access code to only what those turns need;
@@ -97,7 +97,7 @@ npx open-inbox replay --event <id> --event <id>          # run rules and deliver
 npx open-inbox rules list                                # rules stored in Postgres; also rules set and rules remove
 ```
 
-Each command takes `--schema` and connects with `DATABASE_URL` (or `--url`, which shows the password in `ps` and shell history). `inspect` and `replay` take `--tenant`, which defaults to `default`; with tenancy on, always pass it. The route key uses Linear's issue UUID, not the `ENG-12` identifier. `inspect` leaves payloads out unless you pass `--payload`.
+Each command takes `--schema` and connects with `DATABASE_URL` (or `--url`, which shows the password in `ps` and shell history). `inspect` and `replay` take `--tenant`, which defaults to `default`; with tenancy on, always pass it. The route key uses Linear's issue UUID, not the `ENG-12` identifier. `inspect` prints the newest 100 matching events (or `--limit`), oldest first, and leaves payloads out unless you pass `--payload`.
 
 ## The idea in one picture
 

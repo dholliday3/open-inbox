@@ -1,4 +1,4 @@
-import { cleanStrings } from "./clean.js";
+import { cleanStrings, fitRouteKey } from "./clean.js";
 import { backoffMs } from "./defaults.js";
 import { isRefusal, OpenInboxError, Refusal } from "./errors.js";
 import { type Inspection, type InspectQuery, inspectLedger } from "./inspect.js";
@@ -12,7 +12,7 @@ import type {
 } from "./interfaces.js";
 import { byTime } from "./memory-storage.js";
 import { type InboxOptions, type ResolvedOptions, resolveOptions } from "./options.js";
-import { applyRules, type StoredRule, storedRuleProblems } from "./rules.js";
+import { applyRules, type Rule, type RuleOutcome, type StoredRule, storedRuleProblems } from "./rules.js";
 import {
   type Batch,
   DEFAULT_TENANT,
@@ -50,7 +50,8 @@ export type DrainResult =
 
 export interface SweepResult {
   classified: number;
-  routes: Array<RouteRef & { result: DrainResult }>;
+  /** `error`: draining that route threw. The other routes still ran, and the next sweep tries it again. */
+  routes: Array<RouteRef & { result: DrainResult | { status: "error"; error: string } }>;
 }
 
 export interface HandleOptions {
@@ -130,7 +131,7 @@ function tooLarge(max: number): Refusal {
 }
 
 function errorText(error: unknown): string {
-  if (error instanceof Error) return `${error.name}: ${error.message}`.slice(0, 500);
+  if (error instanceof Error) return cleanStrings(`${error.name}: ${error.message}`.slice(0, 500));
   return "non-error thrown";
 }
 
@@ -182,6 +183,11 @@ function reasonCategory(reason: string | null): string | null {
 
 /** unmeasured: keeps a busy route's waiters from spinning when `settleMs` is 0. */
 const BUSY_RETRY_MS = 100;
+
+/** Ends a classify with this outcome; false if another worker took the event over. */
+type Finish = (status: EventStatus, patch: Partial<InboxEvent>, name?: InboxEventName) => Promise<boolean>;
+/** Classifies the event again after a backoff, or dead-letters it when its attempts are used up. */
+type RetryLater = (reason: string, error: unknown) => Promise<null>;
 
 export function openInbox(options: InboxOptions): Inbox {
   const o: ResolvedOptions = resolveOptions(options);
@@ -335,13 +341,11 @@ export function openInbox(options: InboxOptions): Inbox {
 
   /** Classifies one claimed event. Returns the route it went pending on, if any. */
   async function classify(
-    claimed: InboxEvent,
+    event: InboxEvent,
     storedRules: (tenant: string) => Promise<StoredRule[]>,
   ): Promise<RouteRef | null> {
-    const expect = { status: "classifying" as const, notBefore: claimed.notBefore };
-    const event = claimed;
-    const arrivedUntrusted = event.trust === "untrusted";
-    const finish = async (status: EventStatus, patch: Partial<InboxEvent>, name?: InboxEventName) => {
+    const expect = { status: "classifying" as const, notBefore: event.notBefore };
+    const finish: Finish = async (status, patch, name) => {
       const ok = await storage.updateEvent(event.tenant, event.id, expect, {
         ...patch,
         status,
@@ -361,7 +365,7 @@ export function openInbox(options: InboxOptions): Inbox {
       if (name) emit(name as "dropped", { event });
       return true;
     };
-    const retryLater = async (reason: string, error: unknown): Promise<null> => {
+    const retryLater: RetryLater = async (reason, error) => {
       const attempts = event.attempts + 1;
       logger.warn(`${reason}`, {
         id: event.id,
@@ -383,7 +387,20 @@ export function openInbox(options: InboxOptions): Inbox {
       if (ok) scheduleClassify(at);
       return null;
     };
+    try {
+      return await decide(event, storedRules, finish, retryLater);
+    } catch (error) {
+      // Something the ledger can't save would otherwise be classified, and triaged, again forever.
+      return retryLater("classify_failed", error);
+    }
+  }
 
+  async function decide(
+    event: InboxEvent,
+    storedRules: (tenant: string) => Promise<StoredRule[]>,
+    finish: Finish,
+    retryLater: RetryLater,
+  ): Promise<RouteRef | null> {
     if (event.subject !== null && event.subjectVersion !== null) {
       const current = await storage.advanceSubjectVersion(
         event.tenant,
@@ -398,28 +415,24 @@ export function openInbox(options: InboxOptions): Inbox {
     }
 
     const pack = o.sources.get(event.source);
-    let outcome: ReturnType<typeof applyRules>;
-    let routeKey: string;
+    const finishWithoutTurn = async ({ action, rule }: RuleOutcome, extra: Partial<InboxEvent> = {}) => {
+      const status = action === "drop" ? "dropped" : "kept";
+      await finish(status, { ...extra, rule, reason: rule ?? "default_action" }, status);
+      return null;
+    };
+    const arrived = { payload: event.payload, trust: event.trust };
+    let rules: Rule[];
+    let outcome: RuleOutcome;
     try {
       // Code rules first: they are the guards a stored rule can't get past.
-      const rules =
-        o.rules.length === 0
-          ? await storedRules(event.tenant)
-          : [...o.rules, ...(await storedRules(event.tenant))];
+      rules = [...o.rules, ...(await storedRules(event.tenant))];
       outcome = applyRules(rules, frozen(event), o.defaultAction);
     } catch (error) {
       return retryLater("rule_failed", error);
     }
-    if (outcome.action === "drop") {
-      await finish("dropped", { rule: outcome.rule, reason: outcome.rule ?? "default_action" }, "dropped");
-      return null;
-    }
-    if (outcome.action === "keep") {
-      await finish("kept", { rule: outcome.rule, reason: outcome.rule ?? "default_action" }, "kept");
-      return null;
-    }
+    if (outcome.action !== "deliver") return finishWithoutTurn(outcome);
 
-    let reason: string | null = outcome.rule;
+    let enrichFailed = false;
     if (pack?.enrich) {
       const enrich = pack.enrich.bind(pack);
       try {
@@ -438,20 +451,38 @@ export function openInbox(options: InboxOptions): Inbox {
           source: event.source,
           error: errorName(error),
         });
-        reason = "enrich_failed";
+        enrichFailed = true;
       }
     }
-    if (arrivedUntrusted) event.trust = "untrusted";
+    if (event.trust !== arrived.trust) {
+      // The rules decided on a trust that didn't hold, so they decide again, on the event as it arrived otherwise.
+      try {
+        outcome = applyRules(rules, frozen({ ...event, payload: arrived.payload }), o.defaultAction);
+      } catch (error) {
+        return retryLater("rule_failed", error);
+      }
+      if (outcome.action !== "deliver") {
+        if (enrichFailed) {
+          // Nobody learned whether the sender is genuine, so it isn't filed as forged: a replay checks again.
+          await finish("dead", { attempts: event.attempts + 1, rule: outcome.rule, reason: "enrich_failed" });
+          return null;
+        }
+        return finishWithoutTurn(outcome, { payload: event.payload, trust: event.trust });
+      }
+    }
+    let reason: string | null = enrichFailed ? "enrich_failed" : outcome.rule;
 
+    let routeKey: string;
     try {
       const view = frozen(event);
-      routeKey =
+      routeKey = fitRouteKey(
         outcome.routeKey ??
-        o.routeKey?.(view) ??
-        pack?.routeKey?.(view) ??
-        event.routeKey ??
-        event.subject ??
-        `source:${event.source}`;
+          o.routeKey?.(view) ??
+          pack?.routeKey?.(view) ??
+          event.routeKey ??
+          event.subject ??
+          `source:${event.source}`,
+      );
     } catch (error) {
       return retryLater("route_key_failed", error);
     }
@@ -465,12 +496,13 @@ export function openInbox(options: InboxOptions): Inbox {
       } catch (error) {
         logger.warn("triage failed; delivering", { id: event.id, error: errorName(error) });
       }
+      const why = `triage:${cleanStrings(String(decision?.reason))}`;
       if (decision?.action === "ignore") {
         await finish(
           "ignored",
           {
             rule: outcome.rule,
-            reason: `triage:${String(decision.reason)}`,
+            reason: why,
             payload: event.payload,
             trust: event.trust,
           },
@@ -480,7 +512,7 @@ export function openInbox(options: InboxOptions): Inbox {
       }
       if (decision?.action === "deliver") {
         if (decision.urgency === "high") event.urgency = "high";
-        reason = `triage:${String(decision.reason)}`;
+        reason = why;
       } else {
         reason = "triage_unsure";
       }
@@ -561,7 +593,7 @@ export function openInbox(options: InboxOptions): Inbox {
       for (const r of results) {
         if (r.status === "rejected") logger.error("drain failed", { error: errorName(r.reason) });
       }
-    } else for (const route of routes) await drain(route);
+    } else for (const route of routes) await tryDrain(route);
   }
 
   /** A wait that `close` ends early. */
@@ -841,16 +873,24 @@ export function openInbox(options: InboxOptions): Inbox {
     }
   }
 
-  async function drain(ref: { tenant?: string; routeKey: string }): Promise<DrainResult> {
-    const tenant = tenantOf(ref.tenant);
-    const id = routeId(tenant, ref.routeKey);
+  /** Takes the key as stored: a row from before long keys were shortened keeps its own. */
+  async function drain({ tenant, routeKey }: RouteRef): Promise<DrainResult> {
+    const id = routeId(tenant, routeKey);
     for (;;) {
       dirty.add(id);
-      const locked = await storage.withRouteLock(tenant, ref.routeKey, () =>
-        drainLocked(tenant, ref.routeKey),
-      );
+      const locked = await storage.withRouteLock(tenant, routeKey, () => drainLocked(tenant, routeKey));
       if (!locked.acquired) return { status: "busy" };
       if (!dirty.has(id)) return locked.value;
+    }
+  }
+
+  /** Drains one route of several: its failure is a result, so the routes after it still run. */
+  async function tryDrain(ref: RouteRef): Promise<SweepResult["routes"][number]["result"]> {
+    try {
+      return await drain(ref);
+    } catch (error) {
+      logger.error("drain failed", { routeKey: ref.routeKey, error: errorName(error) });
+      return { status: "error", error: errorText(error) };
     }
   }
 
@@ -859,7 +899,7 @@ export function openInbox(options: InboxOptions): Inbox {
     const { count } = await processEvents({ limit });
     const routes: SweepResult["routes"] = [];
     for (const ref of await storage.activeRoutes(clock.now(), limit)) {
-      routes.push({ ...ref, result: await drain(ref) });
+      routes.push({ ...ref, result: await tryDrain(ref) });
     }
     return { classified: count, routes };
   }
@@ -927,7 +967,7 @@ export function openInbox(options: InboxOptions): Inbox {
     async process(opts) {
       return (await processEvents(opts)).count;
     },
-    drain,
+    drain: async (ref) => drain({ tenant: tenantOf(ref.tenant), routeKey: fitRouteKey(ref.routeKey) }),
     sweep,
     async inspect(query = {}) {
       const { tenant, ...rest } = query;

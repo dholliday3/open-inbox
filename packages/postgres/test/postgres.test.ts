@@ -1,3 +1,7 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import { callbackRuntime, OpenInboxError } from "@dholliday3/open-inbox-core";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
@@ -36,6 +40,65 @@ describe.skipIf(!databaseUrl)("postgres", () => {
     expect(await migrate(db, { schema, allowNewer: true })).toEqual([]);
   });
 
+  it("starts under a role that can't create schemas, once the schema exists", async () => {
+    const db = pool(1);
+    const schema = await freshSchema(db);
+    const role = `${schema}_app`;
+    await db.query(`create role "${role}" login password 'app'`);
+    try {
+      await db.query(`grant usage on schema "${schema}" to "${role}"`);
+      await db.query(`grant select on all tables in schema "${schema}" to "${role}"`);
+      const url = new URL(databaseUrl as string);
+      url.username = role;
+      url.password = "app";
+      expect(await migrate(pool(1, url.toString()), { schema })).toEqual([]);
+      await expect(migrate(pool(1, url.toString()), { schema: schemaName() })).rejects.toThrow(
+        /doesn't exist and this role can't create it/,
+      );
+    } finally {
+      await db.query(`drop owned by "${role}"`);
+      await db.query(`drop role "${role}"`);
+    }
+  });
+
+  it.each(["migrate", "createBatch", "withSpendLock", "mergeDigest"])(
+    "keeps the process alive when Postgres drops the connection during %s",
+    async (operation) => {
+      const db = pool(2);
+      const schema = await freshSchema(db);
+      const locker = await db.connect();
+      await locker.query("begin");
+      await locker.query(
+        `lock table ${["schema_migrations", "batches", "events", "outbox"].map((t) => `"${schema}".${t}`).join(", ")}`,
+      );
+      const child = spawn(process.execPath, [
+        "--conditions=open-inbox-source",
+        fileURLToPath(new URL("./lost-connection-child.ts", import.meta.url)),
+        databaseUrl as string,
+        schema,
+        operation,
+      ]);
+      let out = "";
+      let err = "";
+      child.stdout.on("data", (chunk) => (out += String(chunk)));
+      child.stderr.on("data", (chunk) => (err += String(chunk)));
+      const exited = once(child, "exit");
+      let cut = 0;
+      for (let i = 0; i < 200 && cut === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        const { rowCount } = await db.query(
+          "select pg_terminate_backend(pid) from pg_stat_activity where application_name = $1 and wait_event_type = 'Lock'",
+          [`${schema}-${operation}`],
+        );
+        cut = rowCount ?? 0;
+      }
+      await locker.query("rollback");
+      locker.release();
+      const [code] = await exited;
+      expect({ cut, code, out, err }).toEqual({ cut: 1, code: 0, out: "rejected, then 1", err: "" });
+    },
+  );
+
   it("drains on a pool of one connection: a route lock holds no connection", async () => {
     const db = pool();
     const schema = await freshSchema(db);
@@ -72,6 +135,56 @@ describe.skipIf(!databaseUrl)("postgres", () => {
     release();
     expect(recorded).toBe(true);
     expect((await Promise.all(drains)).map((r) => r.status)).toEqual(["idle", "idle", "idle"]);
+  });
+
+  it("records a delivery error that holds a NUL, so its route is retried", async () => {
+    const db = pool();
+    const schema = await freshSchema(db);
+    const { inbox } = make(postgres(db, { schema }), new ManualClock(), {
+      autoDrain: false,
+      runtime: callbackRuntime(async () => {
+        throw new Error("bad\u0000byte");
+      }),
+    });
+    await inbox.ingest(incoming("a", { urgency: "high" }), { source: "test" });
+    await inbox.sweep();
+    expect((await inbox.inspect()).batches).toMatchObject([
+      { status: "failed", error: "Error: bad\ufffdbyte" },
+    ]);
+  });
+
+  it("delivers on a route key too long for a Postgres index, under a shortened key", async () => {
+    const db = pool();
+    const schema = await freshSchema(db);
+    const { inbox, deliveries } = make(postgres(db, { schema }), new ManualClock(), {
+      autoDrain: false,
+      triage: async () => ({ action: "deliver", urgency: "high", reason: "a\u0000b" }),
+    });
+    // Random, so Postgres can't compress it under the limit.
+    const routeKey = randomBytes(4_000).toString("base64");
+    await inbox.ingest(incoming("a", { routeKey }), { source: "test" });
+    await inbox.ingest(incoming("b", { routeKey }), { source: "test" });
+    await inbox.sweep();
+    expect(deliveries.map((d) => d.events.map((e) => e.sourceEventId))).toEqual([["a", "b"]]);
+    const found = await inbox.inspect({ routeKey });
+    expect(found.events).toMatchObject([
+      { status: "delivered", reason: "triage:a\ufffdb" },
+      { status: "delivered" },
+    ]);
+    expect(found.route?.routeKey).toMatch(/:sha256:[0-9a-f]{64}$/);
+  });
+
+  it("still delivers what an earlier version left pending under a long route key", async () => {
+    const db = pool();
+    const schema = await freshSchema(db);
+    const { inbox, deliveries } = make(postgres(db, { schema }), new ManualClock(), { autoDrain: false });
+    await inbox.ingest(incoming("a", { urgency: "high" }), { source: "test" });
+    await inbox.process();
+    const routeKey = randomBytes(1_000).toString("base64");
+    await db.query(`update "${schema}".events set route_key = $1`, [routeKey]);
+    await inbox.sweep();
+    expect(deliveries.map((d) => d.route.routeKey)).toEqual([routeKey]);
+    expect((await inbox.inspect()).events[0]?.status).toBe("delivered");
   });
 
   it("stores text Postgres would refuse, with the bad characters replaced", async () => {

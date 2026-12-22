@@ -1,4 +1,4 @@
-import type { OutboxMessage, OutboxStatus } from "./types.js";
+import type { Approval, OutboxMessage, OutboxStatus } from "./types.js";
 
 export interface DispatchInput {
   message: OutboxMessage;
@@ -16,6 +16,11 @@ export interface DispatchResult {
 export interface Dispatcher {
   /** For example `slack`, `email`, `webhook`. `requiresApproval` matches it. */
   readonly kind: string;
+  /**
+   * Names of the settings that weren't given, such as `token`. A build runs with no secrets, so that's allowed at
+   * construction; `outbox.send` refuses the destination until they're set.
+   */
+  readonly unset?: readonly string[];
   send(input: DispatchInput): Promise<DispatchResult>;
 }
 
@@ -48,7 +53,9 @@ export type OutboxPatch = Partial<
 /** Every field given must match the stored row for an update to apply. */
 export interface OutboxExpectation {
   claimToken?: string | null;
-  status?: OutboxStatus;
+  /** The status, or a list to match any of. */
+  status?: OutboxStatus | OutboxStatus[];
+  approval?: Approval;
   attempts?: number;
 }
 
@@ -73,8 +80,9 @@ export interface OutboxStorage {
   insert(message: OutboxMessage): Promise<{ inserted: boolean; message: OutboxMessage }>;
   /**
    * Claims up to `limit` messages, oldest first: any with no live claim (`leaseUntil` null or not after
-   * `now`) that is `sending` (a dispatch that crashed), or `queued`, `held` or `failed` with `notBefore`
-   * null or not after `now`. Sets `claimToken = token` and `leaseUntil`, and changes nothing else.
+   * `now`) that is `sending` (a dispatch that crashed), `waiting_approval` with a `claimToken` (a process that
+   * stopped while asking; without one, a person is still to answer), or `queued`, `held` or `failed` with
+   * `notBefore` null or not after `now`. Sets `claimToken = token` and `leaseUntil`, and changes nothing else.
    * Two callers never get the same message while its lease is live. `ids` comes with `tenant`.
    */
   claim(input: {
@@ -104,6 +112,6 @@ export interface OutboxStorage {
     recipient: string,
     fn: () => Promise<T>,
   ): Promise<OutboxLockResult<T>>;
-  /** Oldest first. */
+  /** The newest `limit` matches (default all), oldest of them first. */
   list(query: OutboxQuery): Promise<OutboxMessage[]>;
 }

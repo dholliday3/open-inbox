@@ -69,6 +69,30 @@ describe.skipIf(!databaseUrl)("postgres outbox end to end", () => {
     expect((await a.inspect()).messages.every((m) => m.status === "sent")).toBe(true);
   });
 
+  it("isn't blocked at a recipient by a digest that Postgres can't store", async () => {
+    const schema = await freshSchema(pool());
+    const clock = new Clock0();
+    const outbox = openOutbox({
+      storage: postgresOutbox(pool(), { schema }),
+      destinations: { slack: { ...fakeProvider().dispatcher, kind: "slack" } },
+      startQuiet: false,
+      retry: { attempts: 1 },
+      clock,
+      formatDigest: () => ({ body: "digest", subject: null, meta: { from: "\u0000" } }),
+    });
+    for (const body of ["a", "b", "c"]) {
+      await outbox.send({ destination: "slack", recipient: "C1", body, idempotencyKey: body });
+    }
+    await outbox.sweep();
+    clock.time += 2 * 3_600_000;
+    await outbox.sweep();
+    expect((await outbox.inspect()).messages.map((m) => [m.body, m.status, m.reason])).toEqual([
+      ["a", "sent", null],
+      ["b", "dead", "check_failed"],
+      ["c", "dead", "check_failed"],
+    ]);
+  });
+
   it("sends no duplicate when a process dies after the provider accepted", async () => {
     const schema = await freshSchema(pool());
     const clock = new Clock0();

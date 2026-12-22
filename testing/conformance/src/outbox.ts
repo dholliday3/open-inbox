@@ -97,6 +97,16 @@ export function outboxStorageConformance(
       expect((await claimAt(s, 1e7 + 61_000, "z")).length).toBe(3);
     });
 
+    it("claims an ask whose claim ran out, and never one a person is still to answer", async () => {
+      const s = await make();
+      const asking = { status: "waiting_approval" as const, approval: "pending" as const };
+      const crashed = sampleMessage({ ...asking, claimToken: "dead", leaseUntil: at(5_000) });
+      const parked = sampleMessage(asking);
+      for (const m of [crashed, parked]) await s.insert(m);
+      expect(await claimAt(s, 4_999, "x")).toEqual([]);
+      expect(await claimAt(s, 5_000, "x")).toEqual([{ ...crashed, claimToken: "x", leaseUntil: at(65_000) }]);
+    });
+
     it("claims by id", async () => {
       const s = await make();
       const one = sampleMessage();
@@ -143,6 +153,11 @@ export function outboxStorageConformance(
         false,
       );
       expect(await s.update("a", m.id, { claimToken: "tok", attempts: 1 }, { status: "sent" })).toBe(false);
+      expect(await s.update("a", m.id, { status: ["held", "sending"] }, { status: "sent" })).toBe(false);
+      expect(await s.update("a", m.id, { status: ["held", "queued"], approval: "yes" }, { body: "x" })).toBe(
+        false,
+      );
+      expect(await s.update("a", m.id, { status: ["held", "queued"], approval: "unchecked" }, {})).toBe(true);
       const patch = {
         status: "sending" as const,
         attempts: 1,
@@ -214,18 +229,20 @@ export function outboxStorageConformance(
       });
     });
 
-    it("lists with filters and a limit", async () => {
+    it("lists with filters, and the newest within a limit", async () => {
       const s = await make();
       const rows = [
+        sampleMessage(),
         sampleMessage(),
         sampleMessage({ status: "held" }),
         sampleMessage({ destination: "email", recipient: "x@example.com" }),
       ];
       for (const m of rows) await s.insert(m);
-      expect((await s.list({ tenant: "a", status: ["held"] })).map((m) => m.id)).toEqual([rows[1]?.id]);
-      expect((await s.list({ tenant: "a", destination: "email" })).map((m) => m.id)).toEqual([rows[2]?.id]);
-      expect((await s.list({ tenant: "a", recipient: "C1", limit: 1 })).map((m) => m.id)).toEqual([
-        rows[0]?.id,
+      expect((await s.list({ tenant: "a", status: ["held"] })).map((m) => m.id)).toEqual([rows[2]?.id]);
+      expect((await s.list({ tenant: "a", destination: "email" })).map((m) => m.id)).toEqual([rows[3]?.id]);
+      expect((await s.list({ tenant: "a", recipient: "C1", limit: 2 })).map((m) => m.id)).toEqual([
+        rows[1]?.id,
+        rows[2]?.id,
       ]);
     });
   });

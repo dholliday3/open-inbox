@@ -37,7 +37,7 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 | `rules` | `[]` | Ordered rules in code; first match wins. Stored rules (below) run after them |
 | `defaultAction` | `"keep"` | What happens to an event no rule matches: `"deliver"`, `"keep"` or `"drop"`. "Keep" records it without a turn, which is the start-quiet default |
 | `triage` | none | `(event, ctx) → { action: "deliver" \| "ignore", urgency?, reason }`. Unsure must return `deliver` |
-| `routeKey` | the source pack's default | `(event) → string`. A rule can override it per event |
+| `routeKey` | the source pack's default | `(event) → string`. A rule can override it per event. A key over 1,024 bytes (unmeasured: Postgres refuses an index row of about 2.7 KB) is stored as its first 200 characters and a hash |
 | `batch.settleMs` | 2,000 ms (the earlier engine's `INBOX_BATCH_MS`; docs/defaults.md has the load test) | Wait this long after the last event on a route before delivering |
 | `batch.maxWaitMs` | 30,000 ms, unmeasured | Deliver even if events keep arriving |
 | `batch.maxEvents` | 50, unmeasured | Split a batch bigger than this |
@@ -62,7 +62,7 @@ Each pack comes from `@dholliday3/open-inbox/sources`. A `secret` is required un
 
 | Pack | Options and defaults |
 |---|---|
-| `linear` | `secret`; `maxSkewMs` 60,000 (Linear's documented window). Events route by the issue's id, so a renamed or moved issue stays on one route. Only a person's change is `internal`; a bot's or a change with no actor is `untrusted`. The dedupe key is the webhook id, entity, action, id and `updatedAt`, so a retry under a new `Linear-Delivery` is kept once; whether Linear refreshes `updatedAt` on a retry isn't documented and is unverified against Linear |
+| `linear` | `secret`; `maxSkewMs` 60,000 (Linear's documented window). Events route by the issue's id, so a renamed or moved issue stays on one route. Only a person's change is `internal`; a bot's or a change with no actor is `untrusted`. The dedupe key is the webhook id, entity, action, id, `updatedAt` and a hash of `updatedFrom` (Linear doesn't move `updatedAt` for every change), so a retry under a new `Linear-Delivery` is kept once; whether Linear refreshes `updatedAt` on a retry isn't documented and is unverified against Linear |
 | `resendInbound` | `secret` (`whsec_...`); `apiKey` **required** (read received emails, sent only in `Authorization`); `trustedDomains` `[]` (exact sender domains; trusted mail turns untrusted in `enrich` unless DMARC passes and the From header's domain matches); `fetch` global; `maxEmailBytes` 1 MiB (unmeasured: a guess at a large text email; bigger mail is stored untrusted with `emailTooLarge` and no body); `maxSkewMs` 300,000 (Svix libraries' tolerance). The text body is kept and the html dropped when both exist. A reply joins its thread's route by `References`, which an outside sender can write, so treat a thread's route as a grouping, not as proof the mail belongs there; the mail itself stays untrusted |
 | `posthog` | `secret`; `signing` `"header"` (the secret in a header you add to the destination) or `"standard-webhooks"` (`secret` is a `whsec_...`); `header` `x-posthog-secret` (our name: PostHog documents no signing of its own); `routeKey` `posthog:<event>`; `trust` `"untrusted"` (raise to `"internal"` only for a destination that sends your own alerts, since a project's events can come from anyone's browser); `maxSkewMs` 300,000 |
 | `standardWebhooks` | `name` **required**; `secret` (`whsec_...`); `toEvent` (may lower trust, never raise it); `trust` `"untrusted"`; `routeKey`; `maxSkewMs` 300,000 |
@@ -71,6 +71,8 @@ Each pack comes from `@dholliday3/open-inbox/sources`. A `secret` is required un
 ### Rules
 
 A rule is `{ name, match, then, routeKey?, urgency?, tenant? }`; `then` is `deliver`, `keep` or `drop`. `match` maps field paths to values, and every key must match. Paths: `source`, `type`, `subject`, `trust`, `urgency`, `tenant`, `actor.<field>`, `payload.<path>`. A value matches when the field equals it; a list matches any of its items; `"text*"` matches a prefix, `"*text*"` matches text that contains it (case matters), and `"*"` alone any text. A path through a list matches if any item does: `"payload.data.labels.name": "agent"` matches an issue with that label; a number still indexes (`"payload.items.0.id"`). Before stored rules, `"*text*"` meant a prefix starting with a literal `*`; a code rule that relied on that now matches more. In code, `match` and `routeKey` can also be functions.
+
+Rules see the event as it arrived, before `enrich`: they can't match an email's body or headers (`payload.email.*`), which are fetched after them. When `enrich` marks an event untrusted, the rules decide again with `trust: "untrusted"`, and that decision counts. When `enrich` fails `retry.attempts` times, the event goes on as untrusted without it; if the rules then keep or drop it, it's dead-lettered with `reason: "enrich_failed"` instead, so an outage at Resend doesn't file your team's mail as forged. Replay it once the provider is back.
 
 **Stored rules** live in Postgres and change without a deploy:
 
@@ -86,7 +88,7 @@ A rule is `{ name, match, then, routeKey?, urgency?, tenant? }`; `then` is `deli
 | Option | Default | What it does |
 |---|---|---|
 | `storage` | **required** | `postgresOutbox(pool, { schema })` from `@dholliday3/open-inbox/pg` (the `outbox` tables `migrate` makes; `lockLeaseMs`, default 30 s and unmeasured, is how long a dead process leaves a recipient busy; keep the processes' clocks in sync, since claims are timed by them), `memoryOutboxStorage()` for tests, or your own `OutboxStorage` (its doc comments are the contract, and `testing/conformance` checks it) |
-| `destinations` | **required** | Named dispatchers, e.g. `slack: slackDispatcher({ token })`, `email: resendDispatcher({ apiKey, from })`, `hooks: webhookDispatcher({ url, secret })` |
+| `destinations` | **required** | Named dispatchers, e.g. `slack: slackDispatcher({ token })`, `email: resendDispatcher({ apiKey, from })`, `hooks: webhookDispatcher({ url, secret })`. Their settings may be unset, as they are during a build; `send` then refuses that destination and names what's missing, and what was queued for it before waits, with no attempt used, until they're set |
 | `requiresApproval` | `["email"]` | Destination names or dispatcher kinds that wait for a person's yes |
 | `approve` | none; **required** if any configured destination requires approval | `(message) → Promise<"yes" \| "no" \| "pending">`. See "Approval" below |
 | `quietHours` | none | `[{ destination?, recipient?, timeZone, start, end }]`: an IANA zone and local hours; `end < start` ends the next day. The most specific rule wins |
@@ -101,11 +103,13 @@ A rule is `{ name, match, then, routeKey?, urgency?, tenant? }`; `then` is `deli
 | `tenancy` | `false` | When `true`, every call names its tenant |
 | `clock`, `ids`, `logger` | system clock, random ids, silent | For tests and logging. Logs carry ids, destinations, statuses and reasons; never bodies, recipients or keys |
 
-**Policies run in this order:** `beforeSend` → approval → quiet hours → pacing and digest → start-quiet budget → dispatch. Every decision is written on the row: `sent`, `held` (with `reason` and `notBefore`), `refused`, `waiting_approval`, `declined`, `merged`, `failed`, `dead`. `beforeSend` and approval run once per message, unless they throw: then the message waits with `reason: "check_failed"` and is checked again, up to `retry.attempts` times. Quiet hours and the start-quiet budget are checked every time a message comes due, retries included. `urgency: "high"` and approved messages skip pacing and digests, not the other policies.
+**Policies run in this order:** `beforeSend` → approval → quiet hours → pacing and digest → start-quiet budget → dispatch. Every decision is written on the row: `sent`, `held` (with `reason` and `notBefore`), `refused`, `waiting_approval`, `declined`, `merged`, `failed`, `dead`. `beforeSend` and approval run once per message, unless they throw: then the message waits with `reason: "check_failed"` and is checked again, up to `retry.attempts` times, and then dead-letters. `formatDigest` throwing does the same to the digest's messages. A message whose process stops during every send or every ask is dead-lettered at the same limit, with `reason: "retries_exhausted"`. Quiet hours and the start-quiet budget are checked every time a message comes due, retries included. `urgency: "high"` and approved messages skip pacing and digests, not the other policies.
 
 **Digests.** A message to a recipient who had `pacing.messages` messages in the last `pacing.perMs`, or who already has a digest waiting, is held with `reason: "pacing"` until the first held message plus `digestAfterMs`. All of them come due together and go as one `kind: "digest"` row; the members become `merged` and point to it. Messages a person approved never go into a digest, since they approved those words alone.
 
-**Approval.** `approve` answers `"yes"` (send), `"no"` (declined for good) or `"pending"`. Pending parks the message in `waiting_approval` with its final body, and nothing sends it until the app calls `outbox.decide({ tenant, id, answer: "yes" | "no", by })`, for example when a person answers in Slack or eve's human-in-the-loop resumes. A yes queues the message and dispatches it at once; a second answer returns `null`. A `decide` that lands while `approve` is still running counts. There is no timeout: an unanswered message waits.
+**Approval.** `approve` answers `"yes"` (send), `"no"` (declined for good) or `"pending"`. Pending parks the message in `waiting_approval` with its final body, and nothing sends it until the app calls `outbox.decide({ tenant, id, answer: "yes" | "no", by })`, for example when a person answers in Slack or eve's human-in-the-loop resumes. A yes queues the message and dispatches it at once; a second answer returns `null`. A `decide` that lands while `approve` is still running counts, even if `approve` then throws, and so does one that lands after it threw, before it's called again. There is no timeout: an unanswered message waits.
+
+`approve` can be called more than once for one message: when it throws before anyone has answered, and when the process stops while it runs. So make it safe to repeat, for example by posting one question per `message.id` and updating it the second time. An `approve` that waits for the person itself is fine: its claim is renewed while it runs.
 
 **Idempotency.** `idempotencyKey` is up to 256 characters. Sending again with the same key and the same content returns the first message; with other content it's refused. Dispatchers get `providerKey(message)`, a SHA-256 of the tenant and key, the same on every retry. Resend gets it as the `Idempotency-Key` header, which Resend keeps for 24 hours; a webhook gets a `webhook-id` made from it. Slack takes no key, so a lost Slack response can mean a repeat post.
 
@@ -125,8 +129,10 @@ A rule is `{ name, match, then, routeKey?, urgency?, tenant? }`; `then` is `deli
 | `destination` | **required** | As in the adapter below |
 | `auth` | `INBOX_AUTH`, principal `open-inbox` | Who inbox turns run as |
 | `serverless` | `true` | As in the inbox options; right on Vercel and harmless on a long-running host |
-| `outbox` | none | The outbox's options without `storage` (Postgres by default), plus `toolDestinations` and `allowUrgent` for the `send` tool |
-| `onReady` | none | `({ inbox, outbox }) => void`, once they're built |
+| `outbox` | none | The outbox's options without `storage` (Postgres by default) or `logger` (the mount's by default), plus `toolDestinations` and `allowUrgent` for the `send` tool |
+| `onReady` | none | `({ inbox, outbox }) => void`, once either is built, on the process's first request, sweep or send. `inbox` is null when no source has its secret set |
+
+`mountedOutbox()` from `@dholliday3/open-inbox-eve/outbox` gives your own channels the mount's outbox, for example to answer an approval ([eve.md](eve.md) has the button). It builds the outbox if nothing in the process has yet.
 
 The channel path (`/eve/v1/inbox/:source`) and the sweep's cadence (every minute) are fixed, since eve reads them at build. Override the sweep with `agent/extensions/<name>/schedules/sweep.ts`.
 
@@ -160,7 +166,7 @@ export default outboxSendTool(outbox, { destinations: ["slack"] });
 
 **`outboxSendTool`** gives the agent one tool that enqueues through the outbox and dispatches at once. Its idempotency key is the session id and tool call id, so a retried tool call sends once. It refuses a destination not in its list. `tenant` is a string or `({ sessionId }) → string`. The model can mark a message urgent, which skips pacing and digests, only with `allowUrgent: true`. Approval and budgets still apply: a customer email comes back `waiting_approval`.
 
-**Formatting.** The default `format` puts each untrusted event's head (type, subject, sender) and payload inside a fence with a random tag, and flattens line breaks in every head field, so a sender's name can't start a fake event.
+**Formatting.** The default `format` puts each untrusted event's head (type, subject, sender) and payload inside a fence with a random tag, and flattens line breaks in every head field, so a sender's name can't start a fake event. The route key is left out of a batch with an untrusted event, since a stranger can choose it (a PostHog event name, an email's `References`).
 
 ## 4. Extension points
 

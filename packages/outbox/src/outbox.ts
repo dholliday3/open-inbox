@@ -8,8 +8,14 @@ import {
   type Urgency,
 } from "@dholliday3/open-inbox-core";
 import { OUTBOX_DEFAULTS } from "./defaults.js";
-import type { OutboxQuery } from "./interfaces.js";
-import { type OutboxOptions, type ResolvedOutboxOptions, resolveOutboxOptions } from "./options.js";
+import type { OutboxExpectation, OutboxQuery } from "./interfaces.js";
+import {
+  type ApprovalAnswer,
+  type DigestContent,
+  type OutboxOptions,
+  type ResolvedOutboxOptions,
+  resolveOutboxOptions,
+} from "./options.js";
 import { quietRuleFor, quietUntil } from "./quiet-hours.js";
 import type { HoldReason, OutboxMessage, OutboxStatus, SendInput } from "./types.js";
 
@@ -40,6 +46,11 @@ export interface DispatchSummary {
   dead: number;
   /** Claimed but left for another caller already working on the same recipient. */
   busy: number;
+  /**
+   * Claimed, but storage failed part-way, or the destination has a setting unset; what didn't finish is claimed
+   * again once the lease runs out.
+   */
+  errors: number;
 }
 
 export interface OutboxInspectQuery {
@@ -59,8 +70,9 @@ export interface Outbox {
   /** Dispatches until nothing due is left. Run it on a schedule. */
   sweep(options?: { limit?: number }): Promise<DispatchSummary>;
   /**
-   * Answers a message in `waiting_approval`. `yes` queues it and dispatches it at once; `no` declines it.
-   * Returns null if the message isn't waiting for an answer (unknown, or already answered).
+   * Answers a message in `waiting_approval`, or one held because `approve` threw. `yes` queues it and dispatches
+   * it at once; `no` declines it. Returns null if the message isn't waiting for an answer (unknown, or already
+   * answered).
    */
   decide(input: {
     tenant?: string;
@@ -94,6 +106,13 @@ function errorText(error: unknown): string {
 }
 
 const errorName = (error: unknown) => (error instanceof Error ? error.name : typeof error);
+/** Whether a hook's words can be stored and sent. */
+const isText = (body: unknown, subject: unknown) =>
+  typeof body === "string" &&
+  !hasNul(body) &&
+  (subject === null || typeof subject === "string") &&
+  !hasNul(subject);
+const jsonHasNul = (v: unknown) => v !== undefined && JSON.stringify(v).includes("\\u0000");
 const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
 const recipientId = (m: OutboxMessage) => JSON.stringify([m.tenant, m.destination, m.recipient]);
 
@@ -114,6 +133,7 @@ function emptySummary(): DispatchSummary {
     failed: 0,
     dead: 0,
     busy: 0,
+    errors: 0,
   };
 }
 
@@ -121,6 +141,13 @@ export function openOutbox(options: OutboxOptions): Outbox {
   const o: ResolvedOutboxOptions = resolveOutboxOptions(options);
   const { storage, clock, logger } = o;
   const handlers = new Map<OutboxEventName, Set<(payload: never) => void>>();
+  for (const [destination, { unset }] of o.destinations) {
+    if (unset?.length)
+      logger.warn("outbox destination isn't set up; sends to it are refused", {
+        destination,
+        unset: unset.join(", "),
+      });
+  }
 
   function emit<N extends OutboxEventName>(name: N, payload: OutboxEventMap[N]): void {
     for (const handler of handlers.get(name) ?? []) {
@@ -154,12 +181,19 @@ export function openOutbox(options: OutboxOptions): Outbox {
     for (const field of ["destination", "recipient", "body", "subject", "idempotencyKey"] as const) {
       if (hasNul(i[field]) && !bad.includes(field)) bad.push(field);
     }
-    if (isObject(i.meta) && JSON.stringify(i.meta).includes("\\u0000") && !bad.includes("meta"))
-      bad.push("meta");
+    if (isObject(i.meta) && jsonHasNul(i.meta) && !bad.includes("meta")) bad.push("meta");
     if (bad.length > 0) {
       throw new Refusal(
         "bad_request",
         `The outbox message is missing or has bad fields: ${bad.join(", ")}. The destination must be configured, the idempotency key at most ${MAX_KEY} characters, and no field may contain a NUL character.`,
+      );
+    }
+    const unset = o.destinations.get(i.destination as string)?.unset ?? [];
+    if (unset.length > 0) {
+      throw new OpenInboxError(
+        "config_error",
+        `The "${i.destination}" destination has no ${unset.join(" or ")}. Set it where the agent runs. The message wasn't queued.`,
+        unset.map((name) => `destinations.${i.destination}.${name}`),
       );
     }
     const now = clock.now();
@@ -240,14 +274,26 @@ export function openOutbox(options: OutboxOptions): Outbox {
     for (const group of groups.values()) {
       const first = group[0] as OutboxMessage;
       const run = new Run(token, leaseUntil, summary);
-      const locked = await storage.withRecipientLock(first.tenant, first.destination, first.recipient, () =>
-        run.group(group),
-      );
-      if (!locked.acquired) {
+      if (o.destinations.get(first.destination)?.unset?.length) {
+        // A deploy without the secret mustn't use up the attempts of what's queued. The claims run out by themselves.
+        summary.errors += group.length;
+        continue;
+      }
+      try {
+        const locked = await storage.withRecipientLock(first.tenant, first.destination, first.recipient, () =>
+          run.group(group),
+        );
+        if (locked.acquired) continue;
         summary.busy += group.length;
-        for (const m of group) {
-          await storage.update(m.tenant, m.id, { claimToken: token }, { claimToken: null, leaseUntil: null });
-        }
+        for (const m of group) await run.release(m);
+      } catch (error) {
+        // The claims are left to run out rather than released, so the next dispatch takes other recipients first.
+        summary.errors += group.length;
+        logger.error("outbox dispatch failed for a recipient", {
+          id: first.id,
+          destination: first.destination,
+          error: errorName(error),
+        });
       }
     }
     return summary;
@@ -264,13 +310,22 @@ export function openOutbox(options: OutboxOptions): Outbox {
       this.summary = summary;
     }
 
-    private async finish(m: OutboxMessage, patch: Partial<OutboxMessage>): Promise<OutboxMessage | null> {
-      const ok = await storage.update(
-        m.tenant,
-        m.id,
-        { claimToken: this.token },
-        { ...patch, claimToken: null, leaseUntil: null },
-      );
+    /** Gives a claim back. A crashed ask keeps its token: that's what tells it from one a person is still to answer. */
+    async release(m: OutboxMessage): Promise<void> {
+      const claimToken = m.status === "waiting_approval" ? this.token : null;
+      await storage.update(m.tenant, m.id, { claimToken: this.token }, { claimToken, leaseUntil: null });
+    }
+
+    private async finish(
+      m: OutboxMessage,
+      patch: Partial<OutboxMessage>,
+      expect: OutboxExpectation = { claimToken: this.token },
+    ): Promise<OutboxMessage | null> {
+      const ok = await storage.update(m.tenant, m.id, expect, {
+        ...patch,
+        claimToken: null,
+        leaseUntil: null,
+      });
       if (!ok) {
         logger.warn("outbox claim lost", { id: m.id });
         return null;
@@ -290,11 +345,46 @@ export function openOutbox(options: OutboxOptions): Outbox {
       reason: HoldReason,
       until: Date,
       extra: Partial<OutboxMessage> = {},
-    ) {
-      const done = await this.finish(m, { ...extra, status: "held", reason, notBefore: until });
-      if (!done) return;
+      expect?: OutboxExpectation,
+    ): Promise<boolean> {
+      const done = await this.finish(m, { ...extra, status: "held", reason, notBefore: until }, expect);
+      if (!done) return false;
       this.summary.held += 1;
       emit("held", { message: done, reason, until });
+      return true;
+    }
+
+    private async deadLetter(
+      m: OutboxMessage,
+      reason: string,
+      error: string,
+      expect?: OutboxExpectation,
+    ): Promise<boolean> {
+      const patch = { status: "dead" as const, reason, error, attempts: m.attempts, notBefore: null };
+      const done = await this.finish(m, patch, expect);
+      if (!done) return false;
+      this.summary.dead += 1;
+      emit("dead", { message: done, error });
+      return true;
+    }
+
+    /**
+     * One of the app's own functions threw: the message waits and is checked again, or is dead-lettered at the
+     * limit. Returns false if the row no longer matched `expect`.
+     */
+    private async checkFailed(
+      m: OutboxMessage,
+      error: unknown,
+      expect?: OutboxExpectation,
+    ): Promise<boolean> {
+      logger.warn("outbox check failed", { id: m.id, error: errorName(error) });
+      const attempts = m.attempts + 1;
+      if (attempts >= o.retry.attempts) {
+        return this.deadLetter({ ...m, attempts }, "check_failed", errorText(error), expect);
+      }
+      const wait = Math.max(1, backoffMs(attempts, o.retry.baseMs, o.retry.maxMs));
+      const until = new Date(clock.now().getTime() + wait);
+      return this.hold(m, "check_failed", until, { attempts }, expect);
     }
 
     async group(group: OutboxMessage[]): Promise<void> {
@@ -329,12 +419,27 @@ export function openOutbox(options: OutboxOptions): Outbox {
       const ready: OutboxMessage[] = [];
       const retries: OutboxMessage[] = [];
       for (const m of group) {
-        // A send cut off by a crash: the provider's idempotency key covers the repeat.
-        if (m.status === "sending") await this.deliver(m);
-        else {
-          const passed = await this.screen(m);
-          if (passed) (m.attempts > 0 ? retries : ready).push(passed);
+        const crashed = m.status === "sending" || m.status === "waiting_approval";
+        if (crashed && m.attempts >= o.retry.attempts) {
+          await this.deadLetter(
+            m,
+            "retries_exhausted",
+            m.status === "sending"
+              ? "The process stopped during every send, so the message may have been sent."
+              : "The process stopped every time it asked for approval.",
+            { claimToken: this.token, status: m.status },
+          );
+          continue;
         }
+        // A send cut off by a crash: the provider's idempotency key covers the repeat.
+        if (m.status === "sending") {
+          await this.deliver(m);
+          continue;
+        }
+        const passed = await this.screen(m);
+        // `error` is a send that failed. Pacing let it through already, and it may have arrived, so it goes again
+        // alone under its own key, never in a digest, even when quiet hours held it since.
+        if (passed) (m.error !== null ? retries : ready).push(passed);
       }
 
       // A person approved each of these as written, so none is paced into a digest they never saw.
@@ -369,71 +474,9 @@ export function openOutbox(options: OutboxOptions): Outbox {
 
     /** beforeSend, approval and quiet hours. Returns the message if it may go on. */
     private async screen(input: OutboxMessage): Promise<OutboxMessage | null> {
-      let m = input;
-      if (m.approval === "unchecked") {
-        try {
-          if (o.beforeSend) {
-            const result = await o.beforeSend(structuredClone(m));
-            if (isRefusal(result)) {
-              const done = await this.finish(m, {
-                status: "refused",
-                reason: result.code,
-                error: result.message,
-              });
-              if (done) {
-                this.summary.refused += 1;
-                emit("refused", { message: done, code: result.code });
-              }
-              return null;
-            }
-            m = { ...m, body: result.body, subject: result.subject };
-          }
-          const dispatcher = o.destinations.get(m.destination);
-          const needs =
-            o.requiresApproval.has(m.destination) ||
-            (dispatcher !== undefined && o.requiresApproval.has(dispatcher.kind));
-          if (needs) {
-            const approved = await this.askApproval(m);
-            if (!approved) return null;
-            m = approved;
-          } else {
-            const ok = await storage.update(
-              m.tenant,
-              m.id,
-              { claimToken: this.token },
-              { body: m.body, subject: m.subject, approval: "not_required" },
-            );
-            if (!ok) return null;
-            m = { ...m, approval: "not_required" };
-          }
-        } catch (error) {
-          logger.warn("outbox check failed", { id: m.id, error: errorName(error) });
-          const attempts = input.attempts + 1;
-          if (attempts >= o.retry.attempts) {
-            const done = await this.finish(input, {
-              status: "dead",
-              reason: "check_failed",
-              error: errorText(error),
-              attempts,
-              approval: "unchecked",
-              notBefore: null,
-            });
-            if (done) {
-              this.summary.dead += 1;
-              emit("dead", { message: done, error: done.error ?? "" });
-            }
-            return null;
-          }
-          const wait = Math.max(1, backoffMs(attempts, o.retry.baseMs, o.retry.maxMs));
-          // `approve` may have marked the row pending before it threw; the retry asks again.
-          await this.hold(input, "check_failed", new Date(clock.now().getTime() + wait), {
-            attempts,
-            approval: "unchecked",
-          });
-          return null;
-        }
-      }
-      if (m.approval !== "yes" && m.approval !== "not_required") return null;
+      const m =
+        input.approval === "unchecked" || input.approval === "pending" ? await this.check(input) : input;
+      if (m?.approval !== "yes" && m?.approval !== "not_required") return null;
       const rule = quietRuleFor(o.quietHours, m.destination, m.recipient);
       const until = rule ? quietUntil(clock.now(), rule) : null;
       if (until) {
@@ -443,42 +486,93 @@ export function openOutbox(options: OutboxOptions): Outbox {
       return m;
     }
 
+    private async check(input: OutboxMessage): Promise<OutboxMessage | null> {
+      let m = input;
+      // `pending` was asked before, so its row already holds what `beforeSend` returned.
+      if (o.beforeSend && m.approval === "unchecked") {
+        try {
+          const result = await o.beforeSend(structuredClone(m));
+          if (isRefusal(result)) {
+            const done = await this.finish(m, {
+              status: "refused",
+              reason: result.code,
+              error: result.message,
+            });
+            if (done) {
+              this.summary.refused += 1;
+              emit("refused", { message: done, code: result.code });
+            }
+            return null;
+          }
+          if (!isText(result.body, result.subject)) {
+            throw new Error("beforeSend must return a body, and a subject or null, with no NUL character");
+          }
+          m = { ...m, body: result.body, subject: result.subject };
+        } catch (error) {
+          await this.checkFailed(input, error);
+          return null;
+        }
+      }
+      const dispatcher = o.destinations.get(m.destination);
+      const needs =
+        o.requiresApproval.has(m.destination) ||
+        (dispatcher !== undefined && o.requiresApproval.has(dispatcher.kind));
+      if (needs) return this.askApproval(m);
+      const ok = await storage.update(
+        m.tenant,
+        m.id,
+        { claimToken: this.token, status: m.status },
+        { body: m.body, subject: m.subject, approval: "not_required" },
+      );
+      return ok ? { ...m, approval: "not_required" } : null;
+    }
+
     /**
      * Marks the row waiting before calling `approve`, so a `decide` that lands while `approve` runs is
-     * never lost. Returns the message if it may go on.
+     * never lost, even when `approve` then throws. The claim is kept until `approve` answers: a row still
+     * claimed after its lease ran out is one whose process stopped while asking, and it's asked again.
      */
     private async askApproval(m: OutboxMessage): Promise<OutboxMessage | null> {
       const asking = { claimToken: this.token, status: "waiting_approval" as const };
-      const marked = await storage.update(
-        m.tenant,
-        m.id,
-        { claimToken: this.token },
-        {
-          status: "waiting_approval",
-          approval: "pending",
-          reason: "waiting_approval",
-          body: m.body,
-          subject: m.subject,
-          notBefore: null,
-        },
-      );
-      if (!marked) return null;
-      const answer = o.approve ? await o.approve(structuredClone(m)) : "no";
-      if (answer !== "yes" && answer !== "no" && answer !== "pending") throw new Error("bad approval answer");
-      const released = { claimToken: null, leaseUntil: null };
+      const mark = {
+        status: "waiting_approval" as const,
+        approval: "pending" as const,
+        reason: "waiting_approval",
+        body: m.body,
+        subject: m.subject,
+        notBefore: null,
+        // A crash while asking uses up an attempt, as one while sending does.
+        attempts: m.attempts + 1,
+        leaseUntil: new Date(clock.now().getTime() + o.leaseMs),
+      };
+      // The status too: a person may answer a crashed ask just as it's asked again.
+      const claimed = { claimToken: this.token, status: m.status };
+      if (!(await storage.update(m.tenant, m.id, claimed, mark))) return this.decided(m);
+      const stopRenewing = this.renewClaim(m, asking);
+      let answer: ApprovalAnswer;
+      try {
+        answer = o.approve ? await o.approve(structuredClone(m)) : "no";
+        if (answer !== "yes" && answer !== "no" && answer !== "pending")
+          throw new Error("bad approval answer");
+      } catch (error) {
+        const failed = await this.checkFailed({ ...m, approval: "pending" }, error, asking);
+        return failed ? null : this.decided(m);
+      } finally {
+        stopRenewing();
+      }
+      const released = { claimToken: null, leaseUntil: null, attempts: m.attempts };
       const patch =
         answer === "yes"
-          ? { status: "queued" as const, approval: "yes" as const, reason: null }
+          ? { status: "queued" as const, approval: "yes" as const, reason: null, attempts: m.attempts }
           : answer === "no"
             ? { status: "declined" as const, approval: "no" as const, reason: "declined", ...released }
             : released;
       if (!(await storage.update(m.tenant, m.id, asking, patch))) {
-        // `decide` answered while `approve` ran: go by its answer.
-        const [row] = await storage.list({ tenant: m.tenant, ids: [m.id] });
-        if (row?.claimToken !== this.token || row.status !== "queued" || row.approval !== "yes") return null;
-        return row;
+        // A process that stalled past its lease lost the claim, but the answer a person gave it still counts.
+        if (answer !== "pending") await decide({ tenant: m.tenant, id: m.id, answer });
+        return this.decided(m);
       }
-      const done: OutboxMessage = { ...m, status: "waiting_approval", approval: "pending", ...patch };
+      const done: OutboxMessage = { ...m, ...mark, ...patch };
       if (answer === "yes") return done;
       if (answer === "no") {
         this.summary.declined += 1;
@@ -491,9 +585,42 @@ export function openOutbox(options: OutboxOptions): Outbox {
       return null;
     }
 
+    /** `decide` answered while `approve` ran: go by its answer. Returns the message if that was a yes. */
+    private async decided(m: OutboxMessage): Promise<OutboxMessage | null> {
+      const [row] = await storage.list({ tenant: m.tenant, ids: [m.id] });
+      if (row?.claimToken !== this.token || row.status !== "queued" || row.approval !== "yes") return null;
+      return { ...row, attempts: m.attempts };
+    }
+
+    /** Extends the claim until stopped, so an `approve` that waits for a person isn't taken for a crash. */
+    private renewClaim(m: OutboxMessage, expect: OutboxExpectation): () => void {
+      let cancel = () => {};
+      const schedule = () => {
+        cancel = clock.setTimer(
+          () => {
+            const leaseUntil = new Date(clock.now().getTime() + o.leaseMs);
+            storage.update(m.tenant, m.id, expect, { leaseUntil }).catch(() => {});
+            schedule();
+          },
+          Math.floor(o.leaseMs / 3),
+        );
+      };
+      schedule();
+      return () => cancel();
+    }
+
     private async merge(members: OutboxMessage[]): Promise<OutboxMessage | null> {
       const head = members[0] as OutboxMessage;
-      const content = o.formatDigest(members.map((m) => structuredClone(m)));
+      let content: DigestContent;
+      try {
+        content = o.formatDigest(members.map((m) => structuredClone(m)));
+        if (!isText(content.body, content.subject) || jsonHasNul(content.meta)) {
+          throw new Error("formatDigest must return a body, and a subject or null, with no NUL character");
+        }
+      } catch (error) {
+        for (const m of members) await this.checkFailed(m, error);
+        return null;
+      }
       const ids = members.map((m) => m.id);
       const key = createHash("sha256")
         .update([...ids].sort().join("\n"))
@@ -684,10 +811,15 @@ export function openOutbox(options: OutboxOptions): Outbox {
     const ok = await storage.update(
       tenant,
       input.id,
-      { status: "waiting_approval" },
-      yes
-        ? { status: "queued", approval: "yes", reason: "approved", decidedBy: input.by ?? null }
-        : { status: "declined", approval: "no", reason: "declined", decidedBy: input.by ?? null },
+      // Held too: `approve` may have reached the person before it threw.
+      { status: ["waiting_approval", "held"], approval: "pending" },
+      {
+        ...(yes
+          ? { status: "queued", approval: "yes", reason: "approved" }
+          : { status: "declined", approval: "no", reason: "declined" }),
+        decidedBy: input.by ?? null,
+        notBefore: null,
+      },
     );
     if (!ok) return null;
     const [message] = await storage.list({ tenant, ids: [input.id] });

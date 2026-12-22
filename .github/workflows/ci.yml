@@ -59,5 +59,5 @@ jobs:
       - name: The minimal agent builds with no secrets, then serves webhooks through PgBouncer
         working-directory: examples/eve-minimal
         run: |
-          env -u DATABASE_URL -u LINEAR_WEBHOOK_SECRET pnpm run build
+          env -u DATABASE_URL -u LINEAR_WEBHOOK_SECRET -u SLACK_BOT_TOKEN pnpm run build
           OPEN_INBOX_TEST_DATABASE_URL=$OPEN_INBOX_TEST_POOLER_URL pnpm run check

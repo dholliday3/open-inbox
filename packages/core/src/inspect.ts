@@ -1,3 +1,4 @@
+import { fitRouteKey } from "./clean.js";
 import type { Storage } from "./interfaces.js";
 import type { Batch, EventStatus, InboxEvent, Route } from "./types.js";
 
@@ -7,6 +8,7 @@ export interface InspectQuery {
   source?: string;
   status?: EventStatus[];
   eventIds?: string[];
+  /** The newest this many events, oldest of them first. Default 100. */
   limit?: number;
 }
 
@@ -23,9 +25,10 @@ export async function inspectLedger(
   query: Omit<InspectQuery, "tenant"> = {},
 ): Promise<Inspection> {
   const limit = query.limit ?? 100;
+  const routeKey = query.routeKey === undefined ? undefined : fitRouteKey(query.routeKey);
   const events = await storage.listEvents({
     tenant,
-    ...(query.routeKey !== undefined ? { routeKey: query.routeKey } : {}),
+    ...(routeKey !== undefined ? { routeKey } : {}),
     ...(query.source !== undefined ? { source: query.source } : {}),
     ...(query.status !== undefined ? { status: query.status } : {}),
     ...(query.eventIds !== undefined ? { eventIds: query.eventIds } : {}),
@@ -33,11 +36,11 @@ export async function inspectLedger(
   });
   const batchIds = [...new Set(events.flatMap((e) => (e.batchId ? [e.batchId] : [])))];
   const batches =
-    query.routeKey !== undefined
-      ? await storage.listBatches({ tenant, routeKey: query.routeKey, limit })
+    routeKey !== undefined
+      ? await storage.listBatches({ tenant, routeKey, limit })
       : batchIds.length > 0
-        ? await storage.listBatches({ tenant, batchIds })
+        ? await storage.listBatches({ tenant, batchIds, limit: batchIds.length })
         : [];
-  const route = query.routeKey !== undefined ? await storage.getRoute(tenant, query.routeKey) : null;
+  const route = routeKey !== undefined ? await storage.getRoute(tenant, routeKey) : null;
   return { events, batches, route };
 }

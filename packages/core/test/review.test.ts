@@ -107,6 +107,31 @@ describe("failure handling", () => {
     expect((await inbox.inspect()).events[0]).toMatchObject({ status: "dead", reason: "rule_failed" });
   });
 
+  it("dead-letters an event the ledger can't save after triage, instead of paying for triage forever", async () => {
+    const storage = memoryStorage();
+    const { updateEvent } = storage;
+    storage.updateEvent = async (tenant, id, expect, patch) => {
+      if (patch.status === "pending") throw new Error("index row too big");
+      return updateEvent(tenant, id, expect, patch);
+    };
+    let triaged = 0;
+    const { inbox, clock } = make({
+      storage,
+      autoDrain: false,
+      triage: async () => {
+        triaged += 1;
+        return { action: "deliver", reason: "yes" };
+      },
+    });
+    await inbox.ingest(incoming("a"), { source: "test" });
+    for (let i = 0; i < 4; i += 1) {
+      await inbox.sweep();
+      await clock.advance(60_000);
+    }
+    expect((await inbox.inspect()).events[0]).toMatchObject({ status: "dead", reason: "classify_failed" });
+    expect(triaged).toBe(2);
+  });
+
   it("keeps draining a route after a batch dies", async () => {
     const { inbox, clock, deliveries } = make({
       onDeliver: async (input) => {
@@ -178,6 +203,32 @@ describe("what callers and hooks can't do", () => {
     expect(deliveries[0]?.events[0]).toMatchObject({ trust: "untrusted" });
   });
 
+  it("dead-letters an event only trusted mail's rule wants while enrich is down, and checks it on replay", async () => {
+    let down = true;
+    const pack = {
+      ...testPack(),
+      parse: () => [incoming("a", { trust: "internal" })],
+      enrich: async () => {
+        if (down) throw new Error("provider down");
+        return {};
+      },
+    };
+    const { inbox, clock, deliveries } = make({
+      sources: [pack],
+      defaultAction: "keep",
+      rules: [{ name: "team-mail", match: { trust: "internal" }, then: "deliver" }],
+    });
+    await inbox.handle(request([{ id: "a" }]), { source: "test" });
+    await clock.advance(60_000, inbox);
+    const event = (await inbox.inspect()).events[0];
+    expect(event).toMatchObject({ status: "dead", reason: "enrich_failed" });
+    expect(deliveries).toHaveLength(0);
+    down = false;
+    await inbox.replay({ eventIds: [event?.id as string] });
+    await clock.advance(60_000, inbox);
+    expect(deliveries[0]?.events[0]).toMatchObject({ trust: "internal", rule: "team-mail" });
+  });
+
   it("refuses events a pack or caller gets wrong", async () => {
     const pack = { ...testPack(), parse: () => [incoming("", { occurredAt: new Date("nope") })] };
     const { inbox } = make({ sources: [pack] });
@@ -192,11 +243,53 @@ describe("what callers and hooks can't do", () => {
     expect((await inbox.inspect()).events).toHaveLength(0);
   });
 
+  it("replays an event even when a newer one about the same subject has arrived since", async () => {
+    let down = true;
+    const { inbox, clock, deliveries } = make({
+      retry: { attempts: 1 },
+      onDeliver: () => {
+        if (down) throw new Error("runtime down");
+      },
+    });
+    await inbox.ingest(incoming("created", { subject: "ENG-1", subjectVersion: "1" }), { source: "test" });
+    await clock.advance(2_000, inbox);
+    down = false;
+    await inbox.ingest(incoming("updated", { subject: "ENG-1", subjectVersion: "2" }), { source: "test" });
+    await clock.advance(2_000, inbox);
+    const created = (await inbox.inspect()).events.find((e) => e.sourceEventId === "created");
+    expect(created?.status).toBe("dead");
+    await inbox.replay({ eventIds: [created?.id as string] });
+    await clock.advance(2_000, inbox);
+    expect(deliveries.at(-1)?.events.map((e) => e.sourceEventId)).toEqual(["created"]);
+    expect((await inbox.inspect()).events.map((e) => e.status)).toEqual(["delivered", "delivered"]);
+  });
+
   it("doesn't replay events still in flight", async () => {
     const { inbox } = make();
     const { accepted } = await inbox.ingest(incoming("a", { subject: "ENG-1" }), { source: "test" });
     await inbox.idle();
     expect((await inbox.inspect()).events[0]?.status).toBe("pending");
     expect(await inbox.replay({ eventIds: accepted.map((e) => e.id) })).toBe(0);
+  });
+});
+
+describe("one bad route", () => {
+  it("doesn't stop the sweep: the routes behind it still deliver, and the failure is reported", async () => {
+    const storage = memoryStorage();
+    const { createBatch } = storage;
+    storage.createBatch = async (batch) => {
+      if (batch.routeKey === "bad") throw new Error("db error");
+      return createBatch(batch);
+    };
+    const { inbox, clock, deliveries } = make({ storage, autoDrain: false });
+    await inbox.ingest(incoming("1", { subject: "bad" }), { source: "test" });
+    await clock.advance(10);
+    await inbox.ingest(incoming("2", { subject: "good" }), { source: "test" });
+    await clock.advance(5_000);
+    expect((await inbox.sweep()).routes).toEqual([
+      { tenant: "default", routeKey: "bad", result: { status: "error", error: "Error: db error" } },
+      { tenant: "default", routeKey: "good", result: { status: "idle", delivered: 1 } },
+    ]);
+    expect(deliveries.map((d) => d.route.routeKey)).toEqual(["good"]);
   });
 });
