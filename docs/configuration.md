@@ -72,6 +72,8 @@ Each pack comes from `@dholliday3/open-inbox/sources`. A `secret` is required un
 
 A rule is `{ name, match, then, routeKey?, urgency?, tenant? }`; `then` is `deliver`, `keep` or `drop`. `match` maps field paths to values, and every key must match. Paths: `source`, `type`, `subject`, `trust`, `urgency`, `tenant`, `actor.<field>`, `payload.<path>`. A value matches when the field equals it; a list matches any of its items; `"text*"` matches a prefix, `"*text*"` matches text that contains it (case matters), and `"*"` alone any text. A path through a list matches if any item does: `"payload.data.labels.name": "agent"` matches an issue with that label; a number still indexes (`"payload.items.0.id"`). Before stored rules, `"*text*"` meant a prefix starting with a literal `*`; a code rule that relied on that now matches more. In code, `match` and `routeKey` can also be functions.
 
+Rules see the event as it arrived, before `enrich`: they can't match an email's body or headers (`payload.email.*`), which are fetched after them. When `enrich` marks an event untrusted, the rules decide again with `trust: "untrusted"`, and that decision counts.
+
 **Stored rules** live in Postgres and change without a deploy:
 
 - `inbox.rules.put({ name, match, then, position, routeKey?, urgency? }, { tenant? })` adds or replaces by name; `inbox.rules.list()` and `inbox.rules.remove(name)` do the rest. The CLI has `open-inbox rules list | set '<json>' | remove --name <name>`.

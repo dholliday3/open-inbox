@@ -12,7 +12,7 @@ import type {
 } from "./interfaces.js";
 import { byTime } from "./memory-storage.js";
 import { type InboxOptions, type ResolvedOptions, resolveOptions } from "./options.js";
-import { applyRules, type StoredRule, storedRuleProblems } from "./rules.js";
+import { applyRules, type Rule, type RuleOutcome, type StoredRule, storedRuleProblems } from "./rules.js";
 import {
   type Batch,
   DEFAULT_TENANT,
@@ -341,7 +341,6 @@ export function openInbox(options: InboxOptions): Inbox {
   ): Promise<RouteRef | null> {
     const expect = { status: "classifying" as const, notBefore: claimed.notBefore };
     const event = claimed;
-    const arrivedUntrusted = event.trust === "untrusted";
     const finish = async (status: EventStatus, patch: Partial<InboxEvent>, name?: InboxEventName) => {
       const ok = await storage.updateEvent(event.tenant, event.id, expect, {
         ...patch,
@@ -399,28 +398,24 @@ export function openInbox(options: InboxOptions): Inbox {
     }
 
     const pack = o.sources.get(event.source);
-    let outcome: ReturnType<typeof applyRules>;
-    let routeKey: string;
+    const finishWithoutTurn = async ({ action, rule }: RuleOutcome, extra: Partial<InboxEvent> = {}) => {
+      const status = action === "drop" ? "dropped" : "kept";
+      await finish(status, { ...extra, rule, reason: rule ?? "default_action" }, status);
+      return null;
+    };
+    const arrived = { payload: event.payload, trust: event.trust };
+    let rules: Rule[];
+    let outcome: RuleOutcome;
     try {
       // Code rules first: they are the guards a stored rule can't get past.
-      const rules =
-        o.rules.length === 0
-          ? await storedRules(event.tenant)
-          : [...o.rules, ...(await storedRules(event.tenant))];
+      rules = [...o.rules, ...(await storedRules(event.tenant))];
       outcome = applyRules(rules, frozen(event), o.defaultAction);
     } catch (error) {
       return retryLater("rule_failed", error);
     }
-    if (outcome.action === "drop") {
-      await finish("dropped", { rule: outcome.rule, reason: outcome.rule ?? "default_action" }, "dropped");
-      return null;
-    }
-    if (outcome.action === "keep") {
-      await finish("kept", { rule: outcome.rule, reason: outcome.rule ?? "default_action" }, "kept");
-      return null;
-    }
+    if (outcome.action !== "deliver") return finishWithoutTurn(outcome);
 
-    let reason: string | null = outcome.rule;
+    let enrichFailed = false;
     if (pack?.enrich) {
       const enrich = pack.enrich.bind(pack);
       try {
@@ -439,11 +434,23 @@ export function openInbox(options: InboxOptions): Inbox {
           source: event.source,
           error: errorName(error),
         });
-        reason = "enrich_failed";
+        enrichFailed = true;
       }
     }
-    if (arrivedUntrusted) event.trust = "untrusted";
+    if (event.trust !== arrived.trust) {
+      // The rules decided on a trust that didn't hold, so they decide again, on the event as it arrived otherwise.
+      try {
+        outcome = applyRules(rules, frozen({ ...event, payload: arrived.payload }), o.defaultAction);
+      } catch (error) {
+        return retryLater("rule_failed", error);
+      }
+      if (outcome.action !== "deliver") {
+        return finishWithoutTurn(outcome, { payload: event.payload, trust: event.trust });
+      }
+    }
+    let reason: string | null = enrichFailed ? "enrich_failed" : outcome.rule;
 
+    let routeKey: string;
     try {
       const view = frozen(event);
       routeKey =
