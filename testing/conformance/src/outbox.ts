@@ -97,6 +97,16 @@ export function outboxStorageConformance(
       expect((await claimAt(s, 1e7 + 61_000, "z")).length).toBe(3);
     });
 
+    it("claims an ask whose claim ran out, and never one a person is still to answer", async () => {
+      const s = await make();
+      const asking = { status: "waiting_approval" as const, approval: "pending" as const };
+      const crashed = sampleMessage({ ...asking, claimToken: "dead", leaseUntil: at(5_000) });
+      const parked = sampleMessage(asking);
+      for (const m of [crashed, parked]) await s.insert(m);
+      expect(await claimAt(s, 4_999, "x")).toEqual([]);
+      expect(await claimAt(s, 5_000, "x")).toEqual([{ ...crashed, claimToken: "x", leaseUntil: at(65_000) }]);
+    });
+
     it("claims by id", async () => {
       const s = await make();
       const one = sampleMessage();

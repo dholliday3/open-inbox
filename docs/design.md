@@ -150,7 +150,7 @@ eve sends a turn's reply itself. The outbox is for everything else:
   4. pacing (at most N per recipient per period, with the rest held);
   5. digest (held items merge into one message once the hold ends).
 - **Delivery:** a dispatcher per destination kind: Slack, email through Resend, a webhook. It uses the provider's idempotency key where there is one. Delivery is at least once: a provider that accepts a request but loses the response may see a retry, which the idempotency key absorbs where the provider supports it.
-- **Failures:** retry with backoff; dead-letter after a limit, visible in the ledger view.
+- **Failures:** retry with backoff; dead-letter after a limit, visible in the ledger view. A crash counts as an attempt, whether it hit the send or the ask for approval, and either is picked up again once the claim's lease runs out. One recipient's failure never holds up another's messages.
 - **Start quiet.** The article's advice: a new destination starts with a low daily budget, raised when people find the messages useful.
 
 ## 8. Tenancy

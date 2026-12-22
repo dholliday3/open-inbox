@@ -53,6 +53,7 @@ export function memoryOutboxStorage(): OutboxStorage {
         const due = row.notBefore === null || row.notBefore.getTime() <= t;
         const claimable =
           row.status === "sending" ||
+          (row.status === "waiting_approval" && row.claimToken !== null) ||
           ((row.status === "queued" || row.status === "held" || row.status === "failed") && due);
         if (!claimable) continue;
         row.claimToken = token;

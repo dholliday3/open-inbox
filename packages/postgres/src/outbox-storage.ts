@@ -159,7 +159,7 @@ export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}):
         `with picked as (
            select tenant, id from ${t}
            where (lease_until is null or lease_until <= $1)
-             and (status = 'sending'
+             and (status = 'sending' or (status = 'waiting_approval' and claim_token is not null)
                   or (status in ('queued', 'held', 'failed') and (not_before is null or not_before <= $1)))
              and ($4::text is null or tenant = $4)
              and ($5::text[] is null or id = any($5::text[]))

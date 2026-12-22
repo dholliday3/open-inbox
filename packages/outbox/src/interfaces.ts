@@ -73,8 +73,9 @@ export interface OutboxStorage {
   insert(message: OutboxMessage): Promise<{ inserted: boolean; message: OutboxMessage }>;
   /**
    * Claims up to `limit` messages, oldest first: any with no live claim (`leaseUntil` null or not after
-   * `now`) that is `sending` (a dispatch that crashed), or `queued`, `held` or `failed` with `notBefore`
-   * null or not after `now`. Sets `claimToken = token` and `leaseUntil`, and changes nothing else.
+   * `now`) that is `sending` (a dispatch that crashed), `waiting_approval` with a `claimToken` (a process that
+   * stopped while asking; without one, a person is still to answer), or `queued`, `held` or `failed` with
+   * `notBefore` null or not after `now`. Sets `claimToken = token` and `leaseUntil`, and changes nothing else.
    * Two callers never get the same message while its lease is live. `ids` comes with `tenant`.
    */
   claim(input: {

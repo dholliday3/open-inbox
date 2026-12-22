@@ -196,6 +196,16 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
       );
     `,
   },
+  {
+    version: 5,
+    name: "claim an approval whose ask crashed",
+    sql: `
+      drop index $s.outbox_claimable;
+      create index outbox_claimable on $s.outbox (created_at, seq)
+        where status in ('queued', 'held', 'failed', 'sending')
+          or (status = 'waiting_approval' and claim_token is not null);
+    `,
+  },
 ];
 
 /**
