@@ -50,7 +50,8 @@ export type DrainResult =
 
 export interface SweepResult {
   classified: number;
-  routes: Array<RouteRef & { result: DrainResult }>;
+  /** `error`: draining that route threw. The other routes still ran, and the next sweep tries it again. */
+  routes: Array<RouteRef & { result: DrainResult | { status: "error"; error: string } }>;
 }
 
 export interface HandleOptions {
@@ -130,7 +131,7 @@ function tooLarge(max: number): Refusal {
 }
 
 function errorText(error: unknown): string {
-  if (error instanceof Error) return `${error.name}: ${error.message}`.slice(0, 500);
+  if (error instanceof Error) return cleanStrings(`${error.name}: ${error.message}`.slice(0, 500));
   return "non-error thrown";
 }
 
@@ -561,7 +562,7 @@ export function openInbox(options: InboxOptions): Inbox {
       for (const r of results) {
         if (r.status === "rejected") logger.error("drain failed", { error: errorName(r.reason) });
       }
-    } else for (const route of routes) await drain(route);
+    } else for (const route of routes) await tryDrain(route);
   }
 
   /** A wait that `close` ends early. */
@@ -854,12 +855,22 @@ export function openInbox(options: InboxOptions): Inbox {
     }
   }
 
+  /** Drains one route of several: its failure is a result, so the routes after it still run. */
+  async function tryDrain(ref: RouteRef): Promise<SweepResult["routes"][number]["result"]> {
+    try {
+      return await drain(ref);
+    } catch (error) {
+      logger.error("drain failed", { routeKey: ref.routeKey, error: errorName(error) });
+      return { status: "error", error: errorText(error) };
+    }
+  }
+
   async function sweep(opts: { limit?: number } = {}): Promise<SweepResult> {
     const limit = opts.limit ?? 100;
     const { count } = await processEvents({ limit });
     const routes: SweepResult["routes"] = [];
     for (const ref of await storage.activeRoutes(clock.now(), limit)) {
-      routes.push({ ...ref, result: await drain(ref) });
+      routes.push({ ...ref, result: await tryDrain(ref) });
     }
     return { classified: count, routes };
   }

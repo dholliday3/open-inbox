@@ -200,3 +200,24 @@ describe("what callers and hooks can't do", () => {
     expect(await inbox.replay({ eventIds: accepted.map((e) => e.id) })).toBe(0);
   });
 });
+
+describe("one bad route", () => {
+  it("doesn't stop the sweep: the routes behind it still deliver, and the failure is reported", async () => {
+    const storage = memoryStorage();
+    const { createBatch } = storage;
+    storage.createBatch = async (batch) => {
+      if (batch.routeKey === "bad") throw new Error("db error");
+      return createBatch(batch);
+    };
+    const { inbox, clock, deliveries } = make({ storage, autoDrain: false });
+    await inbox.ingest(incoming("1", { subject: "bad" }), { source: "test" });
+    await clock.advance(10);
+    await inbox.ingest(incoming("2", { subject: "good" }), { source: "test" });
+    await clock.advance(5_000);
+    expect((await inbox.sweep()).routes).toEqual([
+      { tenant: "default", routeKey: "bad", result: { status: "error", error: "Error: db error" } },
+      { tenant: "default", routeKey: "good", result: { status: "idle", delivered: 1 } },
+    ]);
+    expect(deliveries.map((d) => d.route.routeKey)).toEqual(["good"]);
+  });
+});

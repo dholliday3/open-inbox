@@ -136,6 +136,22 @@ describe.skipIf(!databaseUrl)("postgres", () => {
     expect((await Promise.all(drains)).map((r) => r.status)).toEqual(["idle", "idle", "idle"]);
   });
 
+  it("records a delivery error that holds a NUL, so its route is retried", async () => {
+    const db = pool();
+    const schema = await freshSchema(db);
+    const { inbox } = make(postgres(db, { schema }), new ManualClock(), {
+      autoDrain: false,
+      runtime: callbackRuntime(async () => {
+        throw new Error("bad\u0000byte");
+      }),
+    });
+    await inbox.ingest(incoming("a", { urgency: "high" }), { source: "test" });
+    await inbox.sweep();
+    expect((await inbox.inspect()).batches).toMatchObject([
+      { status: "failed", error: "Error: bad\ufffdbyte" },
+    ]);
+  });
+
   it("stores text Postgres would refuse, with the bad characters replaced", async () => {
     const db = pool();
     const schema = await freshSchema(db);
