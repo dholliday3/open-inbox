@@ -574,6 +574,35 @@ describe("a dispatcher whose secret isn't set", () => {
   });
 });
 
+describe("a deploy that lost a secret", () => {
+  it("keeps what was queued, asks nobody, and sends it once the secret is back", async () => {
+    const storage = memoryOutboxStorage();
+    const clock = new ManualClock();
+    const { fetch, requests } = jsonFetch({ ok: true, ts: "1.2" });
+    let asked = 0;
+    const deploy = (token: string | undefined) =>
+      openOutbox({
+        storage,
+        clock,
+        destinations: { slack: slackDispatcher({ token, fetch }) },
+        requiresApproval: ["slack"],
+        approve: async () => {
+          asked += 1;
+          return "yes";
+        },
+      });
+    await deploy("xoxb-1").send({ destination: "slack", recipient: "C1", body: "b", idempotencyKey: "1" });
+    for (let i = 0; i < 10; i += 1) {
+      expect(await deploy(undefined).sweep()).toMatchObject({ claimed: 1, errors: 1 });
+      clock.advance(MINUTE);
+    }
+    expect(asked).toBe(0);
+    await deploy("xoxb-1").sweep();
+    expect(requests).toHaveLength(1);
+    expect((await deploy("xoxb-1").inspect()).messages[0]).toMatchObject({ status: "sent", attempts: 1 });
+  });
+});
+
 describe("slackDispatcher", () => {
   const message = { recipient: "C1", body: "hi", meta: null } as never;
   const input = (m = message) => ({ message: m, idempotencyKey: "k", signal: new AbortController().signal });

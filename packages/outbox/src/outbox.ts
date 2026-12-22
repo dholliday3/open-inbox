@@ -46,7 +46,10 @@ export interface DispatchSummary {
   dead: number;
   /** Claimed but left for another caller already working on the same recipient. */
   busy: number;
-  /** Claimed, but storage failed part-way; what didn't finish is claimed again once the lease runs out. */
+  /**
+   * Claimed, but storage failed part-way, or the destination has a setting unset; what didn't finish is claimed
+   * again once the lease runs out.
+   */
   errors: number;
 }
 
@@ -271,6 +274,11 @@ export function openOutbox(options: OutboxOptions): Outbox {
     for (const group of groups.values()) {
       const first = group[0] as OutboxMessage;
       const run = new Run(token, leaseUntil, summary);
+      if (o.destinations.get(first.destination)?.unset?.length) {
+        // A deploy without the secret mustn't use up the attempts of what's queued. The claims run out by themselves.
+        summary.errors += group.length;
+        continue;
+      }
       try {
         const locked = await storage.withRecipientLock(first.tenant, first.destination, first.recipient, () =>
           run.group(group),
