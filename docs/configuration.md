@@ -164,7 +164,7 @@ export default outboxSendTool(outbox, { destinations: ["slack"] });
 
 **`outboxSendTool`** gives the agent one tool that enqueues through the outbox and dispatches at once. Its idempotency key is the session id and tool call id, so a retried tool call sends once. It refuses a destination not in its list. `tenant` is a string or `({ sessionId }) → string`. The model can mark a message urgent, which skips pacing and digests, only with `allowUrgent: true`. Approval and budgets still apply: a customer email comes back `waiting_approval`.
 
-**Formatting.** The default `format` puts each untrusted event's head (type, subject, sender) and payload inside a fence with a random tag, and flattens line breaks in every head field, so a sender's name can't start a fake event.
+**Formatting.** The default `format` puts each untrusted event's head (type, subject, sender) and payload inside a fence with a random tag, and flattens line breaks in every head field, so a sender's name can't start a fake event. The route key is left out of a batch with an untrusted event, since a stranger can choose it (a PostHog event name, an email's `References`).
 
 ## 4. Extension points
 
