@@ -174,6 +174,19 @@ describe.skipIf(!databaseUrl)("postgres", () => {
     expect(found.route?.routeKey).toMatch(/:sha256:[0-9a-f]{64}$/);
   });
 
+  it("still delivers what an earlier version left pending under a long route key", async () => {
+    const db = pool();
+    const schema = await freshSchema(db);
+    const { inbox, deliveries } = make(postgres(db, { schema }), new ManualClock(), { autoDrain: false });
+    await inbox.ingest(incoming("a", { urgency: "high" }), { source: "test" });
+    await inbox.process();
+    const routeKey = randomBytes(1_000).toString("base64");
+    await db.query(`update "${schema}".events set route_key = $1`, [routeKey]);
+    await inbox.sweep();
+    expect(deliveries.map((d) => d.route.routeKey)).toEqual([routeKey]);
+    expect((await inbox.inspect()).events[0]?.status).toBe("delivered");
+  });
+
   it("stores text Postgres would refuse, with the bad characters replaced", async () => {
     const db = pool();
     const schema = await freshSchema(db);

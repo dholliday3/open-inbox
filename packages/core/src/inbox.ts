@@ -868,9 +868,8 @@ export function openInbox(options: InboxOptions): Inbox {
     }
   }
 
-  async function drain(ref: { tenant?: string; routeKey: string }): Promise<DrainResult> {
-    const tenant = tenantOf(ref.tenant);
-    const routeKey = fitRouteKey(ref.routeKey);
+  /** Takes the key as stored: a row from before long keys were shortened keeps its own. */
+  async function drain({ tenant, routeKey }: RouteRef): Promise<DrainResult> {
     const id = routeId(tenant, routeKey);
     for (;;) {
       dirty.add(id);
@@ -963,7 +962,7 @@ export function openInbox(options: InboxOptions): Inbox {
     async process(opts) {
       return (await processEvents(opts)).count;
     },
-    drain,
+    drain: async (ref) => drain({ tenant: tenantOf(ref.tenant), routeKey: fitRouteKey(ref.routeKey) }),
     sweep,
     async inspect(query = {}) {
       const { tenant, ...rest } = query;
