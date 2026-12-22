@@ -8,6 +8,7 @@ import {
   type OutboxOptions,
   openOutbox,
   quietUntil,
+  resendDispatcher,
   slackDispatcher,
   webhookDispatcher,
 } from "../src/index.js";
@@ -452,6 +453,30 @@ function jsonFetch(answer: unknown, status = 200) {
   };
   return { fetch, requests };
 }
+
+describe("a dispatcher whose secret isn't set", () => {
+  it("can be built, as at build time, and refuses at send with the setting to fix", async () => {
+    const outbox = openOutbox({
+      storage: memoryOutboxStorage(),
+      destinations: {
+        slack: slackDispatcher({ token: undefined }),
+        email: resendDispatcher({ apiKey: "", from: undefined }),
+        hook: webhookDispatcher({ url: undefined, secret: undefined }),
+      },
+      approve: async () => "pending",
+    });
+    for (const [destination, fields] of [
+      ["slack", ["destinations.slack.token"]],
+      ["email", ["destinations.email.apiKey", "destinations.email.from"]],
+      ["hook", ["destinations.hook.url", "destinations.hook.secret"]],
+    ] as const) {
+      await expect(
+        outbox.send({ destination, recipient: "r", body: "b", idempotencyKey: destination }),
+      ).rejects.toMatchObject({ code: "config_error", fields });
+    }
+    expect((await outbox.inspect()).messages).toEqual([]);
+  });
+});
 
 describe("slackDispatcher", () => {
   const message = { recipient: "C1", body: "hi", meta: null } as never;

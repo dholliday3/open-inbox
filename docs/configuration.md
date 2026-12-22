@@ -88,7 +88,7 @@ Rules see the event as it arrived, before `enrich`: they can't match an email's 
 | Option | Default | What it does |
 |---|---|---|
 | `storage` | **required** | `postgresOutbox(pool, { schema })` from `@dholliday3/open-inbox/pg` (the `outbox` tables `migrate` makes; `lockLeaseMs`, default 30 s and unmeasured, is how long a dead process leaves a recipient busy; keep the processes' clocks in sync, since claims are timed by them), `memoryOutboxStorage()` for tests, or your own `OutboxStorage` (its doc comments are the contract, and `testing/conformance` checks it) |
-| `destinations` | **required** | Named dispatchers, e.g. `slack: slackDispatcher({ token })`, `email: resendDispatcher({ apiKey, from })`, `hooks: webhookDispatcher({ url, secret })` |
+| `destinations` | **required** | Named dispatchers, e.g. `slack: slackDispatcher({ token })`, `email: resendDispatcher({ apiKey, from })`, `hooks: webhookDispatcher({ url, secret })`. Their settings may be unset, as they are during a build; `send` then refuses that destination and names what's missing |
 | `requiresApproval` | `["email"]` | Destination names or dispatcher kinds that wait for a person's yes |
 | `approve` | none; **required** if any configured destination requires approval | `(message) → Promise<"yes" \| "no" \| "pending">`. See "Approval" below |
 | `quietHours` | none | `[{ destination?, recipient?, timeZone, start, end }]`: an IANA zone and local hours; `end < start` ends the next day. The most specific rule wins |

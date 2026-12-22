@@ -136,6 +136,13 @@ export function openOutbox(options: OutboxOptions): Outbox {
   const o: ResolvedOutboxOptions = resolveOutboxOptions(options);
   const { storage, clock, logger } = o;
   const handlers = new Map<OutboxEventName, Set<(payload: never) => void>>();
+  for (const [destination, { unset }] of o.destinations) {
+    if (unset?.length)
+      logger.warn("outbox destination isn't set up; sends to it are refused", {
+        destination,
+        unset: unset.join(", "),
+      });
+  }
 
   function emit<N extends OutboxEventName>(name: N, payload: OutboxEventMap[N]): void {
     for (const handler of handlers.get(name) ?? []) {
@@ -175,6 +182,14 @@ export function openOutbox(options: OutboxOptions): Outbox {
       throw new Refusal(
         "bad_request",
         `The outbox message is missing or has bad fields: ${bad.join(", ")}. The destination must be configured, the idempotency key at most ${MAX_KEY} characters, and no field may contain a NUL character.`,
+      );
+    }
+    const unset = o.destinations.get(i.destination as string)?.unset ?? [];
+    if (unset.length > 0) {
+      throw new OpenInboxError(
+        "config_error",
+        `The "${i.destination}" destination has no ${unset.join(" or ")}. Set it where the agent runs. The message wasn't queued.`,
+        unset.map((name) => `destinations.${i.destination}.${name}`),
       );
     }
     const now = clock.now();

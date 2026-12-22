@@ -94,7 +94,7 @@ Resend's API keys are either sending-only or full access. Reading received email
 
 - **Vercel.** Use the pooled URL your provider gives (Neon's `-pooler`, Supabase's port 6543): connections stay few across warm instances. On the Hobby plan a schedule runs at most every 15 minutes. Batches still deliver from the request, so the sweep is only the safety net; to change its cadence, add `agent/extensions/inbox/schedules/sweep.ts` with your own `defineSchedule`, which replaces the extension's.
 - **Self-hosted.** Run eve with `eve start` (or `node .output/server/index.mjs`) so its schedule runner starts. A process manager that only serves HTTP builds the sweep but never fires it.
-- **Turn the outbox on** with `outbox: { destinations: { slack: slackDispatcher({ token }) } }`, importing the dispatchers from `@dholliday3/open-inbox-eve/outbox`. Customer email waits for a person's yes: `approve` is required when a destination requires approval.
+- **Turn the outbox on** with `outbox: { destinations: { slack: slackDispatcher({ token: process.env.SLACK_BOT_TOKEN }) } }`, importing the dispatchers from `@dholliday3/open-inbox-eve/outbox`. The token may be unset at build. A destination that still has none when the agent runs refuses each send and names what's missing. Customer email waits for a person's yes: `approve` is required when a destination requires approval.
 
 ## 8. Check it
 

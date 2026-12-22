@@ -7,13 +7,22 @@ type Fetch = typeof globalThis.fetch;
 /** Header values must be printable ASCII; checking up front keeps a bad key out of fetch's error text. */
 const HEADER_SAFE = /^[\x21-\x7e]+$/;
 
-function required(fields: Record<string, unknown>, what: string, headers: string[] = []): void {
-  const bad = Object.entries(fields)
-    .filter(([k, v]) => typeof v !== "string" || v === "" || (headers.includes(k) && !HEADER_SAFE.test(v)))
+/** Refuses a value that's wrong, and returns the names of those not set: a build runs with no secrets. */
+function unsetIn(fields: Record<string, unknown>, what: string, headers: string[] = []): string[] {
+  const set = Object.entries(fields).filter(([, v]) => v !== undefined && v !== "");
+  const bad = set
+    .filter(([k, v]) => typeof v !== "string" || (headers.includes(k) && !HEADER_SAFE.test(v)))
     .map(([k]) => k);
   if (bad.length > 0) {
     throw new OpenInboxError("config_error", `${what} options are invalid: ${bad.join(", ")}.`, bad);
   }
+  return Object.keys(fields).filter((k) => !set.some(([name]) => name === k));
+}
+
+/** For a caller that skips `outbox.send`, which refuses a destination with something unset. */
+function requireSet(unset: string[], what: string): void {
+  if (unset.length === 0) return;
+  throw new OpenInboxError("config_error", `${what} has no ${unset.join(" or ")}.`, unset);
 }
 
 /** Retrying can help after a timeout, a rate limit or a server error; not after any other 4xx. */
@@ -55,13 +64,15 @@ const SLACK_PERMANENT = new Set([
  * Posts with Slack's chat.postMessage. The recipient is a channel id; `meta.threadTs` replies in a thread.
  * Slack takes no idempotency key, so a lost response can mean a repeat post.
  */
-export function slackDispatcher(options: { token: string; fetch?: Fetch }): Dispatcher {
-  required({ token: options?.token }, "slackDispatcher", ["token"]);
+export function slackDispatcher(options: { token: string | undefined; fetch?: Fetch }): Dispatcher {
+  const unset = unsetIn({ token: options?.token }, "slackDispatcher", ["token"]);
   const { token } = options;
   const fetch = options.fetch ?? globalThis.fetch;
   return {
     kind: "slack",
+    unset,
     async send({ message, signal }) {
+      requireSet(unset, "slackDispatcher");
       const threadTs = message.meta?.threadTs;
       const response = await fetch("https://slack.com/api/chat.postMessage", {
         method: "POST",
@@ -91,13 +102,19 @@ export function slackDispatcher(options: { token: string; fetch?: Fetch }): Disp
  * Sends email with Resend's POST /emails. The recipient is an address; a subject is required. `meta.html`
  * adds an HTML part.
  */
-export function resendDispatcher(options: { apiKey: string; from: string; fetch?: Fetch }): Dispatcher {
-  required({ apiKey: options?.apiKey, from: options?.from }, "resendDispatcher", ["apiKey"]);
+export function resendDispatcher(options: {
+  apiKey: string | undefined;
+  from: string | undefined;
+  fetch?: Fetch;
+}): Dispatcher {
+  const unset = unsetIn({ apiKey: options?.apiKey, from: options?.from }, "resendDispatcher", ["apiKey"]);
   const { apiKey, from } = options;
   const fetch = options.fetch ?? globalThis.fetch;
   return {
     kind: "email",
+    unset,
     async send({ message, idempotencyKey, signal }) {
+      requireSet(unset, "resendDispatcher");
       if (message.subject === null || message.subject === "") {
         throw new PermanentDispatchError("Resend needs a subject; send the message with one.");
       }
@@ -143,18 +160,19 @@ function signingKey(secret: string): Buffer | null {
  * `webhook-signature`). The id is the same on every retry, so the receiver can drop repeats.
  */
 export function webhookDispatcher(options: {
-  url: string;
+  url: string | undefined;
   /** `whsec_` followed by base64, as Standard Webhooks secrets are written. */
-  secret: string;
+  secret: string | undefined;
   fetch?: Fetch;
   now?: () => Date;
 }): Dispatcher {
-  required({ url: options?.url, secret: options?.secret }, "webhookDispatcher");
+  const { url, secret } = options ?? {};
+  const unset = unsetIn({ url, secret }, "webhookDispatcher");
   const bad: string[] = [];
-  if (!URL.canParse(options.url)) bad.push("url");
-  const key = signingKey(options.secret);
-  if (!key) bad.push("secret");
-  if (bad.length > 0 || !key) {
+  if (url && !URL.canParse(url)) bad.push("url");
+  const key = secret ? signingKey(secret) : null;
+  if (secret && !key) bad.push("secret");
+  if (bad.length > 0) {
     throw new OpenInboxError(
       "config_error",
       `webhookDispatcher options are invalid: ${bad.join(", ")}.`,
@@ -165,7 +183,9 @@ export function webhookDispatcher(options: {
   const now = options.now ?? (() => new Date());
   return {
     kind: "webhook",
+    unset,
     async send({ message, idempotencyKey, signal }) {
+      requireSet(unset, "webhookDispatcher");
       const id = `msg_${createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 32)}`;
       const at = now();
       const timestamp = String(Math.floor(at.getTime() / 1000));
@@ -185,8 +205,10 @@ export function webhookDispatcher(options: {
           createdAt: message.createdAt.toISOString(),
         },
       });
-      const signature = createHmac("sha256", key).update(`${id}.${timestamp}.${payload}`).digest("base64");
-      const response = await fetch(options.url, {
+      const signature = createHmac("sha256", key as Buffer)
+        .update(`${id}.${timestamp}.${payload}`)
+        .digest("base64");
+      const response = await fetch(url as string, {
         method: "POST",
         signal,
         headers: {

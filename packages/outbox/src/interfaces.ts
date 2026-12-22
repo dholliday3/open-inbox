@@ -16,6 +16,11 @@ export interface DispatchResult {
 export interface Dispatcher {
   /** For example `slack`, `email`, `webhook`. `requiresApproval` matches it. */
   readonly kind: string;
+  /**
+   * Names of the settings that weren't given, such as `token`. A build runs with no secrets, so that's allowed at
+   * construction; `outbox.send` refuses the destination until they're set.
+   */
+  readonly unset?: readonly string[];
   send(input: DispatchInput): Promise<DispatchResult>;
 }
 
