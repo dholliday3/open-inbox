@@ -20,6 +20,7 @@ import {
 
 const k = (...parts: string[]) => JSON.stringify(parts);
 
+/** Orders events by when they happened, then by when they arrived. */
 export function byTime(a: InboxEvent, b: InboxEvent): number {
   return a.occurredAt.getTime() - b.occurredAt.getTime() || a.receivedAt.getTime() - b.receivedAt.getTime();
 }
@@ -253,12 +254,6 @@ export function memoryStorage(): Storage {
         .sort((a, b) => a.at - b.at)
         .slice(0, limit)
         .map(({ tenant, routeKey }) => ({ tenant, routeKey }));
-    },
-
-    async unclassifiedCount(now) {
-      let count = 0;
-      for (const event of events.values()) if (claimable(event, now)) count += 1;
-      return count;
     },
 
     async batchTimes(tenant, since, by) {

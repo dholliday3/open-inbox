@@ -4,7 +4,6 @@ export type RefusalCode =
   | "unknown_source"
   | "unsigned_in_production"
   | "tenant_mismatch"
-  | "over_budget"
   | "too_large"
   | "bad_request"
   | "not_allowed";
@@ -15,7 +14,6 @@ const STATUS: Record<RefusalCode, number> = {
   unsigned_in_production: 401,
   unknown_source: 404,
   tenant_mismatch: 403,
-  over_budget: 429,
   too_large: 413,
   bad_request: 400,
   not_allowed: 403,

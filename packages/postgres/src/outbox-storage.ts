@@ -1,15 +1,14 @@
-import { randomUUID } from "node:crypto";
 import { type JsonObject, OpenInboxError, type Urgency } from "@dholliday3/open-inbox-core";
 import type {
   Approval,
   OutboxExpectation,
-  OutboxLockResult,
   OutboxMessage,
   OutboxPatch,
   OutboxStatus,
   OutboxStorage,
 } from "@dholliday3/open-inbox-outbox";
 import type { Pool } from "pg";
+import { leaseLock } from "./lease.js";
 import { checkSchemaName, DEFAULT_SCHEMA, quote } from "./schema.js";
 import { transaction } from "./transaction.js";
 
@@ -129,14 +128,13 @@ function expectation(expect: OutboxExpectation, from: number): { sql: string; va
  */
 export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}): OutboxStorage {
   const schema = checkSchemaName(options.schema ?? DEFAULT_SCHEMA);
-  const lockLeaseMs = options.lockLeaseMs ?? 30_000;
-  if (!Number.isInteger(lockLeaseMs) || lockLeaseMs < 100) {
-    throw new OpenInboxError("config_error", "lockLeaseMs must be a whole number of ms, at least 100.", [
-      "lockLeaseMs",
-    ]);
-  }
   const t = `${quote(schema)}.outbox`;
-  const locks = `${quote(schema)}.outbox_locks`;
+  const recipientLock = leaseLock(
+    pool,
+    `${quote(schema)}.outbox_locks`,
+    ["tenant", "destination", "recipient"],
+    options.lockLeaseMs,
+  );
 
   const insertSql = (onConflict: string) =>
     `insert into ${t} as o (${COLUMNS})
@@ -246,47 +244,8 @@ export function postgresOutbox(pool: Pool, options: PostgresOutboxOptions = {}):
       return rows[0]?.first ?? null;
     },
 
-    async withRecipientLock<T>(
-      tenant: string,
-      destination: string,
-      recipient: string,
-      fn: () => Promise<T>,
-    ): Promise<OutboxLockResult<T>> {
-      const holder = randomUUID();
-      const key = [tenant, destination, recipient, holder, lockLeaseMs];
-      const { rowCount } = await pool.query(
-        `insert into ${locks} as l (tenant, destination, recipient, holder, lease_until)
-         values ($1, $2, $3, $4, now() + $5 * interval '1 millisecond')
-         on conflict (tenant, destination, recipient) do update
-           set holder = excluded.holder, lease_until = excluded.lease_until
-           where l.lease_until <= now()`,
-        key,
-      );
-      if (rowCount !== 1) return { acquired: false };
-      const renew = setInterval(
-        () => {
-          pool
-            .query(
-              `update ${locks} set lease_until = now() + $5 * interval '1 millisecond'
-             where tenant = $1 and destination = $2 and recipient = $3 and holder = $4`,
-              key,
-            )
-            .catch(() => {});
-        },
-        Math.floor(lockLeaseMs / 3),
-      );
-      renew.unref();
-      try {
-        return { acquired: true, value: await fn() };
-      } finally {
-        clearInterval(renew);
-        await pool
-          .query(
-            `delete from ${locks} where tenant = $1 and destination = $2 and recipient = $3 and holder = $4`,
-            key.slice(0, 4),
-          )
-          .catch(() => {});
-      }
+    withRecipientLock(tenant, destination, recipient, fn) {
+      return recipientLock([tenant, destination, recipient], fn);
     },
 
     async list(query) {

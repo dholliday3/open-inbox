@@ -214,8 +214,6 @@ export interface Storage {
    * whose retry is due. Paused routes are left out. Most overdue first, so routes past `limit` aren't starved.
    */
   activeRoutes(now: Date, limit: number): Promise<RouteRef[]>;
-  /** Events that are `received`, or `classifying` with an expired lease, for the sweep. */
-  unclassifiedCount(now: Date): Promise<number>;
   /** When each batch since `since` was created, for one route or one source. */
   batchTimes(tenant: string, since: Date, by: { routeKey: string } | { source: string }): Promise<Date[]>;
   /** The newest `limit` matches (default 100), oldest of them first. */

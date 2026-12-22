@@ -470,21 +470,6 @@ export function storageConformance(
       expect((await s.activeRoutes(at(6_000), 2)).map(key)).toEqual(["a/open", "b/pending"]);
     });
 
-    it("counts events waiting to be classified, across tenants", async () => {
-      const s = await makeStorage();
-      await insert(
-        s,
-        sampleEvent(),
-        sampleEvent({ tenant: "b" }),
-        sampleEvent({ notBefore: at(20_000) }),
-        sampleEvent({ status: "classifying", notBefore: at(9_999) }),
-        sampleEvent({ status: "classifying", notBefore: at(10_000) }),
-        sampleEvent({ status: "classifying", notBefore: at(10_001) }),
-        sampleEvent({ status: "pending" }),
-      );
-      expect(await s.unclassifiedCount(at(10_000))).toBe(4);
-    });
-
     it("lists batch times since a moment, by route or by source", async () => {
       const s = await makeStorage();
       const add = async (routeKey: string, sources: string[], createdAt: Date) => {
