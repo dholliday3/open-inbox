@@ -89,7 +89,7 @@ source ──► handler ──► ledger ──► rules ──► triage ─�
 4. **Route.** The route key comes from the rule, else from the source pack's default.
 5. **Batch.** The drain takes the route key's lock, reads every pending event for it, and delivers them together. The batching window waits for a burst to settle, with a maximum wait so a steady stream still delivers.
 6. **Deliver.** The runtime adapter sends the batch to the route's destination with an idempotency key equal to the batch id, so a retried delivery reaches the agent once. The route records the session.
-7. **Settle.** The batch is marked delivered once the runtime accepts it. Failures retry with backoff, and dead-letter after a limit.
+7. **Settle.** The batch is marked delivered once the runtime accepts it. Failures retry with backoff, and dead-letter after a limit. An event that can't be classified, or whose outcome can't be saved, does the same.
 8. **Outbox.** What the agent sends outside its reply goes into the outbox, which a dispatcher sends under the policies in section 7.
 
 ## 4. Order and concurrency

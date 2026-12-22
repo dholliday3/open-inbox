@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { callbackRuntime, OpenInboxError } from "@dholliday3/open-inbox-core";
@@ -150,6 +151,27 @@ describe.skipIf(!databaseUrl)("postgres", () => {
     expect((await inbox.inspect()).batches).toMatchObject([
       { status: "failed", error: "Error: bad\ufffdbyte" },
     ]);
+  });
+
+  it("delivers on a route key too long for a Postgres index, under a shortened key", async () => {
+    const db = pool();
+    const schema = await freshSchema(db);
+    const { inbox, deliveries } = make(postgres(db, { schema }), new ManualClock(), {
+      autoDrain: false,
+      triage: async () => ({ action: "deliver", urgency: "high", reason: "a\u0000b" }),
+    });
+    // Random, so Postgres can't compress it under the limit.
+    const routeKey = randomBytes(4_000).toString("base64");
+    await inbox.ingest(incoming("a", { routeKey }), { source: "test" });
+    await inbox.ingest(incoming("b", { routeKey }), { source: "test" });
+    await inbox.sweep();
+    expect(deliveries.map((d) => d.events.map((e) => e.sourceEventId))).toEqual([["a", "b"]]);
+    const found = await inbox.inspect({ routeKey });
+    expect(found.events).toMatchObject([
+      { status: "delivered", reason: "triage:a\ufffdb" },
+      { status: "delivered" },
+    ]);
+    expect(found.route?.routeKey).toMatch(/:sha256:[0-9a-f]{64}$/);
   });
 
   it("stores text Postgres would refuse, with the bad characters replaced", async () => {

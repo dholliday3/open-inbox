@@ -107,6 +107,31 @@ describe("failure handling", () => {
     expect((await inbox.inspect()).events[0]).toMatchObject({ status: "dead", reason: "rule_failed" });
   });
 
+  it("dead-letters an event the ledger can't save after triage, instead of paying for triage forever", async () => {
+    const storage = memoryStorage();
+    const { updateEvent } = storage;
+    storage.updateEvent = async (tenant, id, expect, patch) => {
+      if (patch.status === "pending") throw new Error("index row too big");
+      return updateEvent(tenant, id, expect, patch);
+    };
+    let triaged = 0;
+    const { inbox, clock } = make({
+      storage,
+      autoDrain: false,
+      triage: async () => {
+        triaged += 1;
+        return { action: "deliver", reason: "yes" };
+      },
+    });
+    await inbox.ingest(incoming("a"), { source: "test" });
+    for (let i = 0; i < 4; i += 1) {
+      await inbox.sweep();
+      await clock.advance(60_000);
+    }
+    expect((await inbox.inspect()).events[0]).toMatchObject({ status: "dead", reason: "classify_failed" });
+    expect(triaged).toBe(2);
+  });
+
   it("keeps draining a route after a batch dies", async () => {
     const { inbox, clock, deliveries } = make({
       onDeliver: async (input) => {

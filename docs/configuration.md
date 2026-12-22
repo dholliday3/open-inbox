@@ -37,7 +37,7 @@ open-inbox owns only the rules that keep events safe and exactly-once.
 | `rules` | `[]` | Ordered rules in code; first match wins. Stored rules (below) run after them |
 | `defaultAction` | `"keep"` | What happens to an event no rule matches: `"deliver"`, `"keep"` or `"drop"`. "Keep" records it without a turn, which is the start-quiet default |
 | `triage` | none | `(event, ctx) → { action: "deliver" \| "ignore", urgency?, reason }`. Unsure must return `deliver` |
-| `routeKey` | the source pack's default | `(event) → string`. A rule can override it per event |
+| `routeKey` | the source pack's default | `(event) → string`. A rule can override it per event. A key over 1,024 bytes (unmeasured: Postgres refuses an index row of about 2.7 KB) is stored as its first 200 characters and a hash |
 | `batch.settleMs` | 2,000 ms (the earlier engine's `INBOX_BATCH_MS`; docs/defaults.md has the load test) | Wait this long after the last event on a route before delivering |
 | `batch.maxWaitMs` | 30,000 ms, unmeasured | Deliver even if events keep arriving |
 | `batch.maxEvents` | 50, unmeasured | Split a batch bigger than this |
