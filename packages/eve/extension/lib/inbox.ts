@@ -1,7 +1,7 @@
 import { type Inbox, OpenInboxError, openInbox, type SourcePack, type Storage } from "@dholliday3/open-inbox";
 import { type Outbox, openOutbox } from "@dholliday3/open-inbox/outbox";
 import { migrate, postgres, postgresOutbox } from "@dholliday3/open-inbox/pg";
-import { linear, posthog, resendInbound, standardWebhooks } from "@dholliday3/open-inbox/sources";
+import { github, linear, posthog, resendInbound, standardWebhooks } from "@dholliday3/open-inbox/sources";
 import pg from "pg";
 import extension from "../extension.js";
 import type { InboxExtensionConfig } from "./config.js";
@@ -21,7 +21,8 @@ const POOL_MAX = 3;
 /** unmeasured: long enough for a cold serverless database to wake, short of a function timeout. */
 const CONNECT_TIMEOUT_MS = 5_000;
 
-function config(): InboxExtensionConfig {
+/** This mount's config. Read it through here: eve can run a file in a copy of the package the mount didn't configure. */
+export function mountConfig(): InboxExtensionConfig {
   try {
     return extension.config as InboxExtensionConfig;
   } catch {
@@ -43,7 +44,7 @@ function config(): InboxExtensionConfig {
 export function ready(): Promise<Ready> {
   let c: InboxExtensionConfig;
   try {
-    c = config();
+    c = mountConfig();
   } catch (error) {
     return Promise.reject(error);
   }
@@ -160,6 +161,7 @@ async function build(c: InboxExtensionConfig, state: MountState): Promise<Ready>
 function sourcesFrom(s: InboxExtensionConfig["sources"]): SourcePack[] {
   const packs: SourcePack[] = [];
   if (s.linear?.secret) packs.push(linear({ ...s.linear, secret: s.linear.secret }));
+  if (s.github?.secret) packs.push(github({ ...s.github, secret: s.github.secret }));
   if (s.resendInbound?.secret && s.resendInbound.apiKey) {
     packs.push(
       resendInbound({ ...s.resendInbound, secret: s.resendInbound.secret, apiKey: s.resendInbound.apiKey }),

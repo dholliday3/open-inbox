@@ -41,7 +41,7 @@ Taken from an earlier internal agent's spec, R9 (decided 2026-11-22):
 
 ## 2. Concepts
 
-- **Source:** where events come from, for example `linear`, `resend-inbound`, `posthog` or `webhook`. A **source pack** knows how to verify its signature, read its event id, normalise its payload, and suggest a route key.
+- **Source:** where events come from, for example `linear`, `github`, `resend-inbound`, `posthog` or `webhook`. A **source pack** knows how to verify its signature, read its event id, normalise its payload, and suggest a route key.
 - **Event:** one normalised record:
   - `id`, `tenant` (optional), `source` and `sourceEventId`;
   - `type`, for example `linear.issue.created` or `resend.email.received`;
@@ -99,7 +99,7 @@ source ──► handler ──► ledger ──► rules ──► triage ─�
 - **The ledger is the source of truth.** A wake signal only says "look". The drain always reads what is pending, so a lost wake costs latency, never an event.
 - **A sweep is the safety net.** A periodic sweep drains any key with events due: pending past their window, or failed and due a retry. A route whose drain fails is reported in the sweep's result and doesn't stop the routes after it. On eve, this is an eve schedule.
 - **Events arriving during a turn** for the same route are delivered with the runtime's queue policy by default (eve's `turnPolicy: "queue"`), so they become the next turn. A rule can mark an event urgent to steer the running turn instead.
-- **Ordering inside a batch** is by `occurredAt`, then `receivedAt`. Sources that retry late (Linear can) are checked against the subject's last seen `updatedAt`, so a stale event can't overwrite a newer one. An event someone replays skips that check.
+- **Ordering inside a batch** is by `occurredAt`, then `receivedAt`. Sources that retry late (Linear can) are checked against the subject's last seen `updatedAt`, so a stale event can't overwrite a newer one. A created issue is never stale: it happens once, and a late one is still news. An event someone replays skips that check.
 
 ## 5. Runtimes and engines
 
@@ -126,7 +126,8 @@ Each pack is a small module: verify, read the event id, normalise, suggest a rou
 
 | Pack | Verify | Event id | Route key default | Enrich (in the drain) | Trust |
 |---|---|---|---|---|---|
-| `linear` | HMAC-SHA256 of the raw body, hex, in `Linear-Signature`; reject `webhookTimestamp` more than 60 s off | webhook id, entity, action, id, `updatedAt` and a hash of `updatedFrom`; `Linear-Delivery` when those are missing | `linear:issue:<issue id>` | none | internal for a person's change; untrusted for a bot's or one with no actor |
+| `linear` | HMAC-SHA256 of the raw body, hex, in `Linear-Signature`; reject `webhookTimestamp` more than 60 s off | webhook id, entity, action and id, plus `updatedAt` and a hash of `updatedFrom` for a change; `Linear-Delivery` when those are missing | `linear:issue:<issue id>` | none | internal for a person's change; untrusted for a bot's or one with no actor |
+| `github` | HMAC-SHA256 of the raw body, hex, in `X-Hub-Signature-256`; GitHub signs no timestamp | `X-GitHub-Delivery` | the issue, pull request, discussion or branch, by the repository's id | none | internal when a person triggered it and everything in it was written by an owner, member or collaborator; untrusted otherwise |
 | `resend-inbound` | Svix (`svix-id`, `svix-timestamp`, `svix-signature`) | `data.email_id` | the email thread: `References` / `In-Reply-To`, else the message id | fetch the body and attachment list from Resend's received-emails API (the webhook carries metadata only) | untrusted, unless the sender's domain is in an allow-list and DMARC passes; untrusted whenever enrich can't check it |
 | `posthog` | a shared-secret header set in the destination's config, or Standard Webhooks signing if PostHog sends it | the event's `uuid` | from config, for example `posthog:<event>:<business id>` | none | untrusted unless configured |
 | `standard-webhooks` | the Standard Webhooks spec (`webhook-id`, `webhook-timestamp`, `webhook-signature`) | `webhook-id` | from config | none | from config |
@@ -149,7 +150,7 @@ eve sends a turn's reply itself. The outbox is for everything else:
   3. quiet hours (per destination or recipient);
   4. pacing (at most N per recipient per period, with the rest held);
   5. digest (held items merge into one message once the hold ends).
-- **Delivery:** a dispatcher per destination kind: Slack, email through Resend, a webhook. It uses the provider's idempotency key where there is one. Delivery is at least once: a provider that accepts a request but loses the response may see a retry, which the idempotency key absorbs where the provider supports it.
+- **Delivery:** a dispatcher per destination kind: Slack, email through Resend, a webhook, or the app's own code. It uses the provider's idempotency key where there is one. Delivery is at least once: a provider that accepts a request but loses the response may see a retry, which the idempotency key absorbs where the provider supports it.
 - **Failures:** retry with backoff; dead-letter after a limit, visible in the ledger view. A crash counts as an attempt, whether it hit the send or the ask for approval, and either is picked up again once the claim's lease runs out. One recipient's failure never holds up another's messages.
 - **Start quiet.** The article's advice: a new destination starts with a low daily budget, raised when people find the messages useful.
 
@@ -168,7 +169,7 @@ eve sends a turn's reply itself. The outbox is for everything else:
 | Threat | Answer |
 |---|---|
 | A forged webhook | Every source verifies a signature over the raw body. An unsigned source is refused unless the config names it `allowUnsigned`, and that works only outside production |
-| A replayed webhook | Timestamp skew limits per source, plus the unique `(tenant, source, sourceEventId)` |
+| A replayed webhook | Timestamp skew limits per source, plus the unique `(tenant, source, sourceEventId)`. GitHub signs no timestamp and not its delivery id, so there only the second applies, and only to a replay that keeps the id |
 | Prompt injection in an email or form post | The event is marked `untrusted`, and the runtime gets that label with the batch. The runtime should allow no automatic writes in that turn (its tool gate) |
 | An event flood that burns money | Rules drop at the door; triage costs one small call; a spend guard caps turns per route and per source per hour, and holds the rest |
 | Secrets in logs | Payloads are never logged; a redaction hook runs before storage. The ledger keeps payloads until the app clears them: there is no retention limit yet |

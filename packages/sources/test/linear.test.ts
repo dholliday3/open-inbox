@@ -40,7 +40,6 @@ describe("linear", () => {
       type: "linear.issue.created",
       subject: ISSUE,
       routeKey: ISSUE,
-      subjectVersion: "2026-12-17T08:59:00.000Z",
       trust: "internal",
       actor: { name: "Ada Lovelace", isBot: false },
     });
@@ -75,7 +74,7 @@ describe("linear", () => {
     expect(anonymous?.trust).toBe("untrusted");
   });
 
-  it("keeps one event when Linear resends the same change under a new delivery id", async () => {
+  it("keeps one event when Linear resends a new issue under a new delivery id, even with a newer updatedAt", async () => {
     const inbox = openInbox({
       storage: memoryStorage(),
       sources: [pack],
@@ -84,8 +83,10 @@ describe("linear", () => {
       clock: fixedClock(),
       autoDrain: false,
     });
-    for (const delivery of ["first", "retry"]) {
-      const response = await inbox.handle(fake.issueCreated({}, { at: NOW, delivery }), { source: "linear" });
+    const updatedAt = { first: "2026-12-17T08:59:00.000Z", retry: "2026-12-17T08:59:40.000Z" };
+    for (const delivery of ["first", "retry"] as const) {
+      const request = fake.issueCreated({ updatedAt: updatedAt[delivery] }, { at: NOW, delivery });
+      const response = await inbox.handle(request, { source: "linear" });
       expect(response.status).toBe(200);
     }
     expect((await inbox.inspect({ routeKey: ISSUE })).events).toHaveLength(1);
@@ -147,6 +148,28 @@ describe("linear", () => {
     expect(deliveries.flatMap((d) => d.events.map((e) => e.subjectVersion))).toEqual([
       "2026-12-17T08:59:30.000Z",
     ]);
+  });
+
+  it("still delivers a new issue whose webhook arrives after its first update", async () => {
+    const delivered: string[] = [];
+    const inbox = openInbox({
+      storage: memoryStorage(),
+      sources: [pack],
+      runtime: callbackRuntime(async ({ events }) => void delivered.push(...events.map((e) => e.type))),
+      production: true,
+      clock: fixedClock(),
+      rules: [{ name: "new-issues", match: { type: "linear.issue.created" }, then: "deliver" }],
+      batch: { settleMs: 0, maxWaitMs: 0 },
+      autoDrain: false,
+    });
+    await inbox.handle(fake.issueUpdated({ updatedAt: "2026-12-17T08:59:30.000Z" }, { at: NOW }), {
+      source: "linear",
+    });
+    await inbox.process();
+    await inbox.handle(fake.issueCreated({}, { at: NOW }), { source: "linear" });
+    await inbox.process();
+    await inbox.drain({ routeKey: ISSUE });
+    expect(delivered).toEqual(["linear.issue.created"]);
   });
 
   it("with a secret per tenant, refuses a tenant that has none, and an empty map at construction", async () => {

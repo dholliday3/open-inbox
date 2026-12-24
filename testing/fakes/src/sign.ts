@@ -1,5 +1,10 @@
 import { createHmac, randomBytes } from "node:crypto";
 
+/** GitHub: `sha256=` + HMAC-SHA256 of the raw body, hex. */
+export function githubSignature(secret: string, body: string): string {
+  return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+}
+
 /** Linear: HMAC-SHA256 of the raw body, hex. */
 export function linearSignature(secret: string, body: string): string {
   return createHmac("sha256", secret).update(body).digest("hex");

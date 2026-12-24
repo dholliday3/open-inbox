@@ -9,10 +9,15 @@ export interface DispatchInput {
 }
 
 export interface DispatchResult {
-  providerMessageId: string;
+  /** The provider's id for the message, kept in the ledger when there is one. */
+  providerMessageId?: string | undefined;
 }
 
-/** Sends one message to one kind of destination. Throwing means "not sent": the message is retried. */
+/**
+ * Sends one message to one kind of destination: a built-in, or your own `{ kind, send }` that hands the message to
+ * the app's code. Resolving means "sent", with or without a result. Throwing means "not sent": the message is
+ * retried, or dead-lettered at once for a `PermanentDispatchError`.
+ */
 export interface Dispatcher {
   /** For example `slack`, `email`, `webhook`. `requiresApproval` matches it. */
   readonly kind: string;
@@ -21,7 +26,8 @@ export interface Dispatcher {
    * construction; `outbox.send` refuses the destination until they're set.
    */
   readonly unset?: readonly string[];
-  send(input: DispatchInput): Promise<DispatchResult>;
+  // biome-ignore lint/suspicious/noConfusingVoidType: an app's own function often returns Promise<void>.
+  send(input: DispatchInput): Promise<DispatchResult | void>;
 }
 
 /** Throw from a dispatcher when retrying can't help; the message goes straight to the dead letter. */

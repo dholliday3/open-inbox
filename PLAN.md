@@ -26,7 +26,7 @@ It plugs into eve first and works with any runtime through a callback. It needs 
 ## 2. Scope
 
 **In:**
-- Source packs: `linear`, `resend-inbound`, `posthog`, `standard-webhooks` and `timer`.
+- Source packs: `linear`, `github`, `resend-inbound`, `posthog`, `standard-webhooks` and `timer`.
 - The ledger, rules, triage hook, routing, batching, retries, the dead letter, and the spend guard.
 - The Postgres engine: lease-row route locks, wake, and sweep.
 - The eve adapter (a custom channel, delivery to sessions, the sweep as an eve schedule), plus a callback adapter.
@@ -51,17 +51,18 @@ It plugs into eve first and works with any runtime through a callback. It needs 
 packages/core        event schema, ledger operations, rules, routing, batching,
                      the Storage/RuntimeAdapter/SourcePack interfaces, in-memory storage
 packages/postgres    Postgres storage: migrations, lease-row locks, the claim queue
-packages/sources     linear, resend-inbound, posthog, standard-webhooks, timer
+packages/sources     linear, github, resend-inbound, posthog, standard-webhooks, timer
 packages/eve         eve custom channel, delivery to sessions, sweep schedule, outbox tool
 packages/outbox      the outbox: policies, OutboxStorage, dispatchers for slack, resend, webhook
 packages/cli         open-inbox migrate | replay | inspect
 packages/open-inbox  the published package: re-exports, subpaths and the open-inbox bin
 packages/dbos        later: the DBOS engine (M9)
 packages/bench       private: load tests and the triage eval
-testing/             fake providers (Linear, Resend, PostHog), a fake runtime, a scripted clock
+testing/             fake providers (Linear, GitHub, Resend, PostHog), a fake runtime, a scripted clock
 testing/conformance  the storage conformance suite and shared test helpers
 testing/scenarios    the scenario library (YAML)
 examples/eve-agent   a minimal eve agent using open-inbox, used by the end-to-end tests
+examples/eve-tickets starts an agent from new Linear tickets, and sends Slack through the app's own code
 ```
 
 Two packages are published. `@dholliday3/open-inbox` re-exports `core`, with subpaths `@dholliday3/open-inbox/pg`, `/sources`, `/outbox` and, with M9, `/dbos`, and the `open-inbox` bin. `@dholliday3/open-inbox-eve` is the eve extension. Every other package is private: the build copies the ones `@dholliday3/open-inbox` uses into its `dist/_internal` (`scripts/bundle-internal.mjs`), and `scripts/check-pack.mjs` fails CI if a published package would need a private one. The example eve agent imports only from `@dholliday3/open-inbox`, so CI's eve evals run through the package.

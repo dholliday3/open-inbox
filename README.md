@@ -9,7 +9,7 @@ What the agent sends is paced, held for quiet hours, digested, or approved by a 
 
 It follows Anthropic's [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents) and plugs into eve first. It doesn't rebuild what the runtime already does: durable runs, sessions, timers and human-in-the-loop stay with the runtime.
 
-**Status:** M0–M5, M7 and M8 are built: the ledger, rules, routing and batching, the Postgres engine, the sources (Linear, Resend inbound, PostHog, Standard Webhooks, timers), triage, the outbox, the eve adapter, the CLI, and a load test. M6, wiring it into a real eve agent, isn't done, and the triage eval waits on it. Every test runs against fake providers that sign like the real ones. Nothing has run against real Linear, Resend or PostHog webhooks, or a real eve agent posting to Slack, yet. The DBOS engine (M9) isn't built.
+**Status:** M0–M5, M7 and M8 are built: the ledger, rules, routing and batching, the Postgres engine, the sources (Linear, GitHub, Resend inbound, PostHog, Standard Webhooks, timers), triage, the outbox, the eve adapter, the CLI, and a load test. M6, wiring it into a real eve agent, isn't done, and the triage eval waits on it. Every test runs against fake providers that sign like the real ones. Nothing has run against real Linear, GitHub, Resend or PostHog webhooks, or a real eve agent posting to Slack, yet. The DBOS engine (M9) isn't built.
 
 - [docs/design.md](docs/design.md): what it is, how it works, and why.
 - [PLAN.md](PLAN.md): the public API, and milestones M0–M9, each with how it's proven.
@@ -38,6 +38,7 @@ export default inbox({
   databaseUrl: process.env.DATABASE_URL,
   sources: {
     linear: { secret: process.env.LINEAR_WEBHOOK_SECRET },
+    github: { secret: process.env.GITHUB_WEBHOOK_SECRET },
     resendInbound: { secret: process.env.RESEND_WEBHOOK_SECRET, apiKey: process.env.RESEND_API_KEY },
     posthog: { secret: process.env.POSTHOG_WEBHOOK_SECRET },
   },
@@ -58,13 +59,15 @@ That's the whole setup. The extension:
 - runs inbox turns as their own principal, `open-inbox`: map it in your access code to only what those turns need;
 - gives the agent an `inbox__send` tool when you configure an outbox.
 
-Point each provider's webhook at `https://<your agent>/eve/v1/inbox/<source>` (`linear`, `resend-inbound`, `posthog`). [docs/eve.md](docs/eve.md) has every step and the checks. [examples/eve-minimal](examples/eve-minimal) is the smallest working agent; CI builds it with no secrets, then serves webhooks through PgBouncer. [examples/eve-agent](examples/eve-agent) runs eve evals.
+Point each provider's webhook at `https://<your agent>/eve/v1/inbox/<source>` (`linear`, `github`, `resend-inbound`, `posthog`). [docs/eve.md](docs/eve.md) has every step and the checks. [examples/eve-minimal](examples/eve-minimal) is the smallest working agent; CI builds it with no secrets, then serves webhooks through PgBouncer. [examples/eve-tickets](examples/eve-tickets) starts an agent from new Linear tickets and posts to Slack through the app's own code. [examples/eve-agent](examples/eve-agent) runs eve evals.
+
+Already have one place that sends your Slack messages? Give the outbox that instead of `slackDispatcher`: a destination is any `{ kind, send }`. See [your own sender](docs/eve.md#send-through-your-own-code).
 
 Rules can also live in Postgres and change without a deploy: `npx open-inbox rules set '{"name":"mentions","position":0,"match":{"payload.data.body":"*@agent*"},"then":"deliver"}'`. They run after the rules in code.
 
 Two packages: `@dholliday3/open-inbox-eve` for an eve agent, and `@dholliday3/open-inbox` (the engine, `/pg`, `/sources`, `/outbox` and the `open-inbox` command) for everything else; the eve package brings the other in.
 
-**Not on npm yet.** Until it is, pack it from this repo: `pnpm install`, then `node harness/pack.mjs --build --out <dir> .`, depend on both tarballs, and add a `pnpm.overrides` entry pointing `@dholliday3/open-inbox` at its tarball.
+To run a version that isn't on npm, pack it from this repo: `pnpm install`, then `node harness/pack.mjs --build --out <dir> .`, depend on both tarballs, and add a `pnpm.overrides` entry pointing `@dholliday3/open-inbox` at its tarball.
 
 ## Not on eve
 

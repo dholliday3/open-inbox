@@ -41,7 +41,13 @@ Keep it thin and don't rebuild eve.
   - Headers: `Linear-Delivery` (a UUID per payload), `Linear-Event` (the entity type, e.g. `Issue` or `Comment`), and `Linear-Signature` (HMAC-SHA256 of the raw body, hex, no prefix).
   - The body has `webhookTimestamp`; reject it if more than 60 seconds off.
   - Actions are `create`, `update` and `remove` for Issue and Comment (seen in a third-party guide; check).
+  - It retries 3 times, after 1 minute, 1 hour and 6 hours, when an answer takes over 5 seconds or isn't a 200 (docs, read 2026-12-24).
   - Linear's docs don't say whether a retry keeps `Linear-Delivery`, and retries can arrive late. Compare `data.updatedAt` with the subject's last seen value.
+- **GitHub webhooks** (GitHub's docs, read 2026-12-24):
+  - Headers: `X-GitHub-Event`, `X-GitHub-Delivery` (a redelivery keeps it), `X-Hub-Signature-256` (`sha256=` and the HMAC-SHA256 of the raw body, hex). The signature covers neither the headers nor a time.
+  - Answer within 10 seconds. A failed delivery isn't retried by itself. Order isn't promised, and payloads are capped at 25 MB.
+  - A `ping` arrives when the webhook is made. A pull request's timeline comments arrive as `issue_comment`.
+  - eve's own `githubChannel` can also start turns on issues and CI from the App's webhook. The pack is for rules that change without a deploy, batching, and the ledger.
 - **Resend inbound:**
   - The `email.received` webhook is signed with Svix (`svix-id`, `svix-timestamp`, `svix-signature`) and carries **metadata only**. Fetch the body and attachments from the received-emails API in `enrich`.
   - Dedupe on `data.email_id`.

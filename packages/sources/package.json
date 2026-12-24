@@ -11,6 +11,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./github": {
+      "open-inbox-source": "./src/github.ts",
+      "types": "./dist/github.d.ts",
+      "default": "./dist/github.js"
+    },
     "./linear": {
       "open-inbox-source": "./src/linear.ts",
       "types": "./dist/linear.d.ts",

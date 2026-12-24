@@ -48,6 +48,20 @@ describe("the mounted extension", () => {
     expect(email.calls).toHaveLength(1);
   });
 
+  it("offers the send tool from a copy the mount didn't configure, as eve 1.27's dev server runs it", async () => {
+    await mount({
+      outbox: {
+        storage: memoryOutboxStorage(),
+        destinations: { slack: recorder("slack").dispatcher },
+      },
+    });
+    vi.resetModules();
+    const { default: definition } = await import("../extension/tools/send.ts");
+    const [dynamic] = Object.getOwnPropertySymbols(definition);
+    const make = (definition as unknown as Record<symbol, () => unknown>)[dynamic as symbol];
+    expect(make?.()).toMatchObject({ send: expect.anything() });
+  });
+
   it("serves every source name a pack accepts, and answers 404 to the rest", async () => {
     const secret = newStandardSecret();
     const { channel } = await mount({
@@ -73,13 +87,15 @@ describe("the mounted extension", () => {
   it("leaves out a source whose secret isn't set, and serves the ones that have theirs", async () => {
     const { ready } = await mount({
       storage: memoryStorage(),
-      sources: { linear: { secret: undefined }, posthog: { secret: "s" } },
+      sources: { linear: { secret: undefined }, github: { secret: "s" }, posthog: { secret: "s" } },
     });
     const { inbox } = await ready();
     const status = async (source: string) =>
       (await inbox?.handle(new Request("https://a.test/", { method: "POST", body: "{}" }), { source }))
         ?.status;
-    expect([await status("linear"), await status("posthog")]).toEqual([404, 401]);
+    expect([await status("linear"), await status("github"), await status("posthog")]).toEqual([
+      404, 401, 401,
+    ]);
   });
 
   it("tries again after the database was down, and keeps answering a config mistake without trying", async () => {

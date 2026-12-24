@@ -69,6 +69,6 @@ export function linearWebhook(
     delivery: uuidOf(`delivery:${prefix}${w.id}`),
     route: `linear:issue:${issueId}`,
     readableRoute: `linear:issue:${issue}`,
-    sourceEventId: `${WEBHOOK_ID}:${entity}:${action}:${id}:${updatedAt}`,
+    sourceEventId: `${WEBHOOK_ID}:${entity}:${action}:${id}${action === "create" ? "" : `:${updatedAt}`}`,
   };
 }
