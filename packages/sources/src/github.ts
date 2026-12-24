@@ -24,6 +24,19 @@ export type GitHubOptions = SecretOptions;
 /** Associations that can't be had without being let in to the repository or its organization. */
 const INSIDERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
+/** The events whose text all comes with its writer's `author_association`. Any other is untrusted. */
+const ATTRIBUTED = new Set([
+  "issues",
+  "issue_comment",
+  "pull_request",
+  "pull_request_review",
+  "pull_request_review_comment",
+  "pull_request_review_thread",
+  "discussion",
+  "discussion_comment",
+  "commit_comment",
+]);
+
 /** Where a payload says when things happened. The latest is when this event did. */
 const TIMED = [
   "issue",
@@ -101,18 +114,24 @@ function writtenIn(value: JsonValue): JsonObject[] {
 }
 
 /** Everything written in this event was written by a person let in to the repository. */
-function writtenByInsiders(body: JsonObject): boolean {
+function writtenByInsiders(event: string, body: JsonObject): boolean {
+  if (!ATTRIBUTED.has(event)) return false;
   // An insider can open a pull request for a stranger's fork, which brings the stranger's names and code.
   const pullRequest = child(body, "pull_request");
   const repoOf = (side: string) => idOf(child(child(pullRequest, side), "repo"));
   if (pullRequest && (repoOf("head") === undefined || repoOf("head") !== repoOf("base"))) return false;
+  // An association is with the repository the text is in: a stranger owns their own.
+  const here = text(child(body, "repository"), "url");
   const written = writtenIn(body);
   return (
     written.length > 0 &&
     written.every(
       (part) =>
         INSIDERS.has(text(part, "author_association") ?? "none") &&
-        text(child(part, "user"), "type") === "User",
+        text(child(part, "user"), "type") === "User" &&
+        // An app can post outside text through a person's account.
+        !child(part, "performed_via_github_app") &&
+        (text(part, "repository_url") ?? here) === here,
     )
   );
 }
@@ -245,7 +264,7 @@ export function github(options: GitHubOptions): SourcePack {
           // GitHub's redelivery of an event keeps this id.
           sourceEventId: delivery,
           type: `github.${event}${action ? `.${action}` : ""}`,
-          trust: actor?.isBot === false && writtenByInsiders(body) ? "internal" : "untrusted",
+          trust: actor?.isBot === false && writtenByInsiders(event, body) ? "internal" : "untrusted",
           // GitHub doesn't promise order, so a batch is put in order by when things happened.
           occurredAt: happenedAt(body) ?? request.now,
           payload: about?.identifier ? { ...payload, identifier: about.identifier } : payload,

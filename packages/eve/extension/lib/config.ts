@@ -30,7 +30,9 @@ export interface InboxExtensionConfig {
   sources: {
     linear?: MaybeSecret<LinearOptions> | undefined;
     github?: MaybeSecret<GitHubOptions> | undefined;
-    resendInbound?: (MaybeSecret<ResendInboundOptions> & { apiKey?: string | undefined }) | undefined;
+    resendInbound?:
+      | (Omit<MaybeSecret<ResendInboundOptions>, "apiKey"> & { apiKey?: string | undefined })
+      | undefined;
     posthog?: MaybeSecret<PostHogOptions> | undefined;
     standardWebhooks?: Array<MaybeSecret<StandardWebhooksOptions>> | undefined;
     /** Your own packs, built when first used. */

@@ -38,6 +38,7 @@ export const GITHUB_ISSUE: JsonObject = {
   updated_at: "2026-12-17T08:59:00Z",
   html_url: "https://github.com/acme/shop/issues/12",
   url: "https://api.github.com/repos/acme/shop/issues/12",
+  repository_url: "https://api.github.com/repos/acme/shop",
 };
 
 const REPO_REF: JsonObject = { id: 186853002, name: "shop", url: "https://api.github.com/repos/acme/shop" };

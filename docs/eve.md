@@ -54,6 +54,8 @@ What the mount does for you:
 
 Every other option (`rules`, `defaultAction`, `triage`, `routeKey`, `batch`, `retry`, `spend`, `tenancy`, `redact`, `logger`, `format`, `turnPolicy`, `auth`) is the same as in [configuration.md](configuration.md).
 
+**One mount per agent.** The webhook path is fixed, so a second mount's sources would never get theirs. For several inboxes in one agent, see [Wiring it by hand](#wiring-it-by-hand).
+
 **The destination channel needs a route.** The mount file and the agent's `channels/` folder can be bundled apart, and eve then matches the channel you pass by its routes. Slack and the other built-in channels have them; a custom channel needs at least one.
 
 ## 3. Give inbox turns their own permissions

@@ -1,6 +1,7 @@
 import { callbackRuntime, type DeliveryInput, memoryStorage, openInbox } from "@dholliday3/open-inbox-core";
 import {
   fakeGitHub,
+  GITHUB_ISSUE,
   GITHUB_PULL_REQUEST,
   GITHUB_SENDER,
   GITHUB_WORKFLOW_RUN,
@@ -146,6 +147,22 @@ describe("github", () => {
       "a bot's issue, labelled by a member": fake.issueOpened({
         user: { login: "helper[bot]", type: "Bot" },
       }),
+      "an issue its owner moved here from a stranger's repository": fake.event("issues", {
+        action: "opened",
+        issue: GITHUB_ISSUE,
+        changes: {
+          old_issue: {
+            ...GITHUB_ISSUE,
+            author_association: "OWNER",
+            repository_url: "https://api.github.com/repos/stranger/evil",
+          },
+        },
+      }),
+      "a member's issue, linked to one elsewhere": fake.event("issue_dependencies", {
+        action: "blocking_added",
+        blocking_issue: GITHUB_ISSUE,
+      }),
+      "text an app posted as a member": fake.issueComment({ performed_via_github_app: { slug: "sync" } }),
       "a bot's comment": fake.event("issue_comment", {
         action: "created",
         issue: { number: 12, user: GITHUB_SENDER, author_association: "MEMBER" },
