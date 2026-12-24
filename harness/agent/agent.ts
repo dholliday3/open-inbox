@@ -7,12 +7,18 @@ import { type MockModelRequest, mockModel } from "eve/evals";
  *   save: <title> | <body> | <source uri>     writes a note
  *   propose: <note id>                        asks to share it with the company
  *   recall: <question>                        answers with the notes open-memory recalled
- *   tracker: me                               calls the connector's tool (connection tools go through eve__tool)
- * After a tool call, it answers with the tool's output.
+ *   tracker: me                               finds the connector's tool with eve__search, then calls it by the name
+ *                                             found (`connect__tracker__getMe` up to eve 1.25, then `tracker__getMe`)
+ * After any other tool call, it answers with the tool's output.
  */
 function script(request: MockModelRequest) {
   const last = request.toolResults.at(-1);
-  if (last && request.messages.at(-1)?.role === "tool") return `Result: ${JSON.stringify(last.output)}`;
+  if (last && request.messages.at(-1)?.role === "tool") {
+    const output = JSON.stringify(last.output);
+    const found = last.name === "eve__search" && /"((?:connect__)?tracker__getMe)"/.exec(output)?.[1];
+    if (found) return { toolCalls: [{ name: "eve__tool", input: { name: found, input: {} } }] };
+    return `Result: ${output}`;
+  }
   const text = request.lastUserMessage?.trim() ?? "";
   const inbox = /from open-inbox on route (\S+?)\.$/m.exec(text);
   if (inbox) return { toolCalls: [{ name: "record", input: { kind: "inbox", ref: inbox[1] } }] };
@@ -23,8 +29,7 @@ function script(request: MockModelRequest) {
     return { toolCalls: [{ name: "notes__write", input: { title: a, body: b, sources: [{ uri: c }] } }] };
   if (command === "propose")
     return { toolCalls: [{ name: "notes__propose", input: { noteId: a, scope: "company" } }] };
-  if (command === "tracker")
-    return { toolCalls: [{ name: "eve__tool", input: { name: "connect__tracker__getMe", input: {} } }] };
+  if (command === "tracker") return { toolCalls: [{ name: "eve__search", input: { query: "tracker" } }] };
   const recalled = request.messages.slice(0, -1).filter((m) => m.role === "user");
   return `Recalled: ${recalled.map((m) => m.text).join("\n") || "nothing"}`;
 }
