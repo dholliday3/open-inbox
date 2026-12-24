@@ -276,7 +276,7 @@ async function run() {
     const asked = await session("U0ANA", "tracker: me", (fact, texts) => {
       if (fact.type === "turn.settled")
         throw new Error(
-          `the turn settled before asking to connect: ${fact.data.outcome}, ${texts.join("\n")}`,
+          `the turn settled before asking to connect: ${fact.data.outcome}, ${fact.data.error?.message ?? texts.join("\n")}`,
         );
       return fact.data?.request?.kind === "sign-in" ? fact.data.request.link?.url : undefined;
     });
