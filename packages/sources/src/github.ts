@@ -21,19 +21,27 @@ import {
 
 export type GitHubOptions = SecretOptions;
 
-/** The parts of a payload that people write, each with its writer's `author_association`. */
-const WRITTEN = ["issue", "pull_request", "discussion", "comment", "review", "answer"];
-
 /** Associations that can't be had without being let in to the repository or its organization. */
 const INSIDERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 /** Where a payload says when things happened. The latest is when this event did. */
-const TIMED = [...WRITTEN, "workflow_run", "workflow_job", "check_suite", "check_run", "release"];
+const TIMED = [
+  "issue",
+  "pull_request",
+  "discussion",
+  "comment",
+  "review",
+  "answer",
+  "workflow_run",
+  "workflow_job",
+  "check_suite",
+  "check_run",
+  "release",
+];
 const TIMES = ["created_at", "updated_at", "submitted_at", "started_at", "completed_at", "published_at"];
 
 const API_URL = /^https:\/\/(?:api\.github\.com|api\.[^/]+\.ghe\.com|[^/]+\/api\/v3)(?:\/|$)/;
 const DROPPED_KEYS = new Set([
-  "node_id",
   "_links",
   "gravatar_id",
   "avatar_url",
@@ -42,21 +50,25 @@ const DROPPED_KEYS = new Set([
   "svn_url",
   "clone_url",
 ]);
-/** Set by whoever dispatched the event, not by GitHub, so kept as sent. */
-const VERBATIM_KEYS = new Set(["client_payload", "inputs"]);
+/** Set by whoever dispatched the event or made the deployment, not by GitHub, so kept as sent. */
+const VERBATIM_KEYS = new Set(["client_payload", "inputs", "payload"]);
 
-/** Drops GitHub's API links and opaque ids: most of a payload's bytes, and nothing a rule or a model reads. */
-function trim(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(trim);
+/**
+ * Drops GitHub's API links and nested opaque ids: most of a payload's bytes, and nothing a rule or a model reads.
+ * What the event is about keeps its `node_id`, which GitHub's GraphQL API takes.
+ */
+function trim(value: JsonValue, depth = 0): JsonValue {
+  if (Array.isArray(value)) return value.map((item) => trim(item, depth + 1));
   if (!isObject(value)) return value;
   return Object.fromEntries(
     Object.entries(value)
       .filter(
         ([key, v]) =>
           !DROPPED_KEYS.has(key) &&
+          !(key === "node_id" && depth > 1) &&
           !((key === "url" || key.endsWith("_url")) && typeof v === "string" && API_URL.test(v)),
       )
-      .map(([key, v]) => [key, VERBATIM_KEYS.has(key) ? v : trim(v)]),
+      .map(([key, v]) => [key, VERBATIM_KEYS.has(key) ? v : trim(v, depth + 1)]),
   );
 }
 
@@ -80,19 +92,28 @@ function actorOf(body: JsonObject): Actor | undefined {
   return actor;
 }
 
-/** Everything a person wrote in this event came from someone let in to the repository. */
+/** Every object in the payload that someone wrote: GitHub gives each its writer's `author_association`. */
+function writtenIn(value: JsonValue): JsonObject[] {
+  if (Array.isArray(value)) return value.flatMap(writtenIn);
+  if (!isObject(value)) return [];
+  const nested = Object.entries(value).flatMap(([key, v]) => (VERBATIM_KEYS.has(key) ? [] : writtenIn(v)));
+  return "author_association" in value ? [value, ...nested] : nested;
+}
+
+/** Everything written in this event was written by a person let in to the repository. */
 function writtenByInsiders(body: JsonObject): boolean {
   // An insider can open a pull request for a stranger's fork, which brings the stranger's names and code.
   const pullRequest = child(body, "pull_request");
   const repoOf = (side: string) => idOf(child(child(pullRequest, side), "repo"));
   if (pullRequest && (repoOf("head") === undefined || repoOf("head") !== repoOf("base"))) return false;
-  const comments = child(body, "thread")?.comments;
-  const written = [
-    ...WRITTEN.map((key) => child(body, key)).filter((part) => part !== undefined),
-    ...(Array.isArray(comments) ? comments.filter(isObject) : []),
-  ];
+  const written = writtenIn(body);
   return (
-    written.length > 0 && written.every((part) => INSIDERS.has(text(part, "author_association") ?? "none"))
+    written.length > 0 &&
+    written.every(
+      (part) =>
+        INSIDERS.has(text(part, "author_association") ?? "none") &&
+        text(child(part, "user"), "type") === "User",
+    )
   );
 }
 
@@ -139,15 +160,18 @@ function subjectOf(event: string, body: JsonObject): Subject | undefined {
   // workflow_job names a fork's branch without saying it's a fork's, so its jobs stay with their run.
   const runId = child(body, "workflow_job")?.run_id;
   if (typeof runId === "number") return { subject: `github:workflow_run:${runId}` };
-  const ci =
-    child(body, "workflow_run") ??
-    child(body, "check_suite") ??
-    child(child(body, "check_run"), "check_suite");
+  const run = child(body, "workflow_run");
+  const ci = run ?? child(body, "check_suite") ?? child(child(body, "check_run"), "check_suite");
   if (ci) {
-    const number = onlyPullRequest(ci, repoId);
-    if (number !== undefined) return numbered("pull_request", number);
     const branch = text(ci, "head_branch");
-    if (branch) return { subject: `github:branch:${idOf(child(ci, "head_repository")) ?? repoId}:${branch}` };
+    // The default branch's CI is its own, even while a pull request from it into a release branch is open.
+    const number = branch === text(repo, "default_branch") ? undefined : onlyPullRequest(ci, repoId);
+    if (number !== undefined) return numbered("pull_request", number);
+    const from = idOf(child(run, "head_repository"));
+    if (branch && from !== undefined) return { subject: `github:branch:${from}:${branch}` };
+    // A check suite doesn't say whose branch it ran on, so it can't join a branch.
+    const id = idOf(ci);
+    if (id !== undefined) return { subject: `github:${run ? "workflow_run" : "check_suite"}:${id}` };
   }
 
   const release = idOf(child(body, "release"));

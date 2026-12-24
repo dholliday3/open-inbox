@@ -11,6 +11,12 @@ const url = process.env.OPEN_INBOX_TEST_DATABASE_URL;
 if (!url) throw new Error("Set OPEN_INBOX_TEST_DATABASE_URL.");
 const schema = `oi_tickets_${randomBytes(4).toString("hex")}`;
 const secret = "lin_wh_check_secret";
+// eve keeps sessions between runs, so each run has tickets of its own.
+const run = Date.now() % 1_000_000_000;
+const NEW = `ENG-${run}1`;
+const LATE = `ENG-${run}2`;
+const OWN = `ENG-${run}3`;
+const OTHER_TEAM = `OPS-${run}1`;
 const PORT = 4393;
 
 function expect(what, actual, wanted) {
@@ -58,7 +64,7 @@ const start = Date.now();
 const at = (seconds) => new Date(start + seconds * 1000).toISOString();
 const DANA = { id: "u-1", type: "user", name: "Dana" };
 
-async function send(type, action, data, actor = DANA) {
+async function send(type, action, data, { actor = DANA, sentAt = Date.now() } = {}) {
   const body = JSON.stringify({
     type,
     action,
@@ -66,7 +72,7 @@ async function send(type, action, data, actor = DANA) {
     data,
     createdAt: data.updatedAt,
     webhookId: "w-1",
-    webhookTimestamp: Date.now(),
+    webhookTimestamp: sentAt,
     ...(action === "update" ? { updatedFrom: { title: "Old" } } : {}),
   });
   const response = await fetch(`http://127.0.0.1:${PORT}/eve/v1/inbox/linear`, {
@@ -113,11 +119,11 @@ try {
   for (let i = 0; i < 100 && !log.includes("Listening"); i++) await new Promise((r) => setTimeout(r, 100));
 
   // A new ticket, resent by Linear, and a comment for the agent a moment later: one turn.
-  await send("Issue", "create", ticket("ENG-1"));
-  await send("Issue", "create", ticket("ENG-1"));
-  await send("Comment", "create", comment("ENG-1", "@agent any idea?", at(1)));
+  await send("Issue", "create", ticket(NEW));
+  await send("Issue", "create", ticket(NEW));
+  await send("Comment", "create", comment(NEW, "@agent any idea?", at(1)));
   const first = await until(
-    () => events("ENG-1"),
+    () => events(NEW),
     (rows) => rows.length === 2 && decided(rows),
   );
   expect("a new ticket and a mention are delivered", short(first), [
@@ -127,31 +133,34 @@ try {
   expect("as one turn", new Set(first.map((r) => r.batch_id)).size, 1);
   expect("and the resend is counted, not delivered", first[0].duplicates, 1);
 
-  // Linear retries a failed webhook for hours, so a ticket's own webhook can arrive after its first update.
-  await send("Issue", "update", ticket("ENG-2", at(5)));
+  // Linear retries a failed webhook for hours, so a ticket's own webhook can arrive after its first update. Its docs
+  // don't say whether a retry's timestamp is new, so this one is as old as its last retry could be.
+  await send("Issue", "update", ticket(LATE, at(5)));
   await until(
-    () => events("ENG-2"),
+    () => events(LATE),
     (rows) => rows.length === 1 && decided(rows),
   );
-  await send("Issue", "create", ticket("ENG-2"));
+  await send("Issue", "create", ticket(LATE), { sentAt: Date.now() - 7.1 * 3_600_000 });
   expect(
     "a ticket that arrives after its first update still starts the agent",
     short(
       await until(
-        () => events("ENG-2"),
+        () => events(LATE),
         (rows) => rows.length === 2 && decided(rows),
       ),
     ),
     ["linear.issue.updated kept null", "linear.issue.created delivered new-tickets"],
   );
 
-  await send("Issue", "create", ticket("OPS-1", at(0), "OPS"));
-  await send("Issue", "create", ticket("ENG-3"), { id: "agent-linear-user-id", type: "user", name: "Agent" });
+  await send("Issue", "create", ticket(OTHER_TEAM, at(0), "OPS"));
+  await send("Issue", "create", ticket(OWN), {
+    actor: { id: "agent-linear-user-id", type: "user", name: "Agent" },
+  });
   expect(
     "another team's ticket is recorded without a turn",
     short(
       await until(
-        () => events("OPS-1"),
+        () => events(OTHER_TEAM),
         (rows) => rows.length === 1 && decided(rows),
       ),
     ),
@@ -161,7 +170,7 @@ try {
     "the agent's own ticket is dropped",
     short(
       await until(
-        () => events("ENG-3"),
+        () => events(OWN),
         (rows) => rows.length === 1 && decided(rows),
       ),
     ),
@@ -175,7 +184,7 @@ try {
   expect(
     "each turn posted once, through the app's own sender",
     posts.toSorted((a, b) => a.channel.localeCompare(b.channel)),
-    ["ENG-1", "ENG-2"].map((id) => ({ channel: `C0${id}`, text: `Looking at ${id}.\n_Sent by the agent_` })),
+    [NEW, LATE].map((id) => ({ channel: `C0${id}`, text: `Looking at ${id}.\n_Sent by the agent_` })),
   );
   const { rows: sent } = await until(
     () => db.query(`select status, provider_message_id is not null as id from "${schema}".outbox`),

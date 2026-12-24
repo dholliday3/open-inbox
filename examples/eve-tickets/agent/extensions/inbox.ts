@@ -17,7 +17,8 @@ const slack: Dispatcher = {
 export default inbox({
   databaseUrl: process.env.DATABASE_URL,
   schema: process.env.INBOX_SCHEMA,
-  sources: { linear: { secret: process.env.LINEAR_WEBHOOK_SECRET } },
+  // Linear's last retry comes about 7 hours after the first try. A resend is still delivered once.
+  sources: { linear: { secret: process.env.LINEAR_WEBHOOK_SECRET, maxSkewMs: 8 * 3_600_000 } },
   destination: (route) => ({ channel: tickets, target: { topic: route.routeKey } }),
   rules: [
     { name: "ignore-self", match: { source: "linear", "actor.id": "agent-linear-user-id" }, then: "drop" },

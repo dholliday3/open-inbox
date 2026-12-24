@@ -10,7 +10,7 @@ export interface DispatchInput {
 
 export interface DispatchResult {
   /** The provider's id for the message, kept in the ledger when there is one. */
-  providerMessageId?: string;
+  providerMessageId?: string | undefined;
 }
 
 /**
@@ -26,7 +26,8 @@ export interface Dispatcher {
    * construction; `outbox.send` refuses the destination until they're set.
    */
   readonly unset?: readonly string[];
-  send(input: DispatchInput): Promise<DispatchResult | undefined>;
+  // biome-ignore lint/suspicious/noConfusingVoidType: an app's own function often returns Promise<void>.
+  send(input: DispatchInput): Promise<DispatchResult | void>;
 }
 
 /** Throw from a dispatcher when retrying can't help; the message goes straight to the dead letter. */

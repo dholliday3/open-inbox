@@ -2,6 +2,7 @@ import { callbackRuntime, type DeliveryInput, memoryStorage, openInbox } from "@
 import {
   fakeGitHub,
   GITHUB_PULL_REQUEST,
+  GITHUB_SENDER,
   GITHUB_WORKFLOW_RUN,
   githubSignature,
 } from "@dholliday3/open-inbox-fakes";
@@ -42,7 +43,7 @@ describe("github", () => {
     expect(await refusal(pack, old)).toBe("bad_signature");
   });
 
-  it("names the event as GitHub's docs do, and drops API links but keeps the ones a person opens", async () => {
+  it("names the event as GitHub's docs do, and drops API links but keeps the ones a person opens and node ids", async () => {
     const [event] = await accept(pack, fake.issueOpened({}, { delivery: "d-1" }));
     expect(event).toMatchObject({
       sourceEventId: "d-1",
@@ -54,7 +55,15 @@ describe("github", () => {
       occurredAt: new Date("2026-12-17T08:59:00Z"),
       payload: { identifier: "acme/shop#12", issue: { html_url: "https://github.com/acme/shop/issues/12" } },
     });
-    expect(JSON.stringify(event?.payload)).not.toMatch(/api\.github\.com|node_id|clone_url/);
+    expect(JSON.stringify(event?.payload)).not.toMatch(/api\.github\.com|clone_url/);
+    const [review] = await accept(pack, fake.pullRequest("opened"));
+    expect(review?.payload).toMatchObject({ pull_request: { node_id: GITHUB_PULL_REQUEST.node_id } });
+    const dispatched = { url: "https://api.github.com/x", node_id: "1", git_url: "g" };
+    const [own] = await accept(
+      pack,
+      fake.event("repository_dispatch", { action: "go", client_payload: dispatched }),
+    );
+    expect(own?.payload.client_payload).toEqual(dispatched);
   });
 
   it("puts a pull request, its comments, its reviews and its CI on one route", async () => {
@@ -66,7 +75,12 @@ describe("github", () => {
       ),
       fake.event("pull_request_review", {
         action: "submitted",
-        review: { body: "Looks right.", state: "approved", author_association: "MEMBER" },
+        review: {
+          body: "Looks right.",
+          state: "approved",
+          user: GITHUB_SENDER,
+          author_association: "MEMBER",
+        },
         pull_request: GITHUB_PULL_REQUEST,
       }),
       fake.workflowRunCompleted(),
@@ -74,7 +88,11 @@ describe("github", () => {
         action: "completed",
         check_run: {
           conclusion: "failure",
-          check_suite: { head_branch: "retry-cards", pull_requests: GITHUB_WORKFLOW_RUN.pull_requests ?? [] },
+          check_suite: {
+            id: 118578147,
+            head_branch: "retry-cards",
+            pull_requests: GITHUB_WORKFLOW_RUN.pull_requests ?? [],
+          },
         },
       }),
     ];
@@ -84,15 +102,23 @@ describe("github", () => {
     }
   });
 
-  it("keeps a fork's branch off the repository's own branch of the same name", async () => {
+  it("keeps CI on a branch with that branch, and off it when it's a fork's or can't be told", async () => {
     const run = { pull_requests: [], head_branch: "main" };
     const [own] = await accept(pack, fake.workflowRunCompleted(run));
     const [fork] = await accept(pack, fake.workflowRunCompleted({ ...run, head_repository: { id: 999 } }));
     const [push] = await accept(pack, fake.event("push", { ref: "refs/heads/main", commits: [] }));
-    expect([own?.routeKey, fork?.routeKey, push?.routeKey]).toEqual([
+    // A pull request from main into a release branch doesn't take over main's CI.
+    const [releasing] = await accept(pack, fake.workflowRunCompleted({ head_branch: "main" }));
+    const [suite] = await accept(
+      pack,
+      fake.event("check_suite", { check_suite: { id: 7, head_branch: "main", pull_requests: [] } }),
+    );
+    expect([own, fork, push, releasing, suite].map((event) => event?.routeKey)).toEqual([
       "github:branch:186853002:main",
       "github:branch:999:main",
       "github:branch:186853002:main",
+      "github:branch:186853002:main",
+      "github:check_suite:7",
     ]);
   });
 
@@ -101,7 +127,7 @@ describe("github", () => {
     const untrusted = {
       "a stranger's issue, labelled by a member": fake.event("issues", {
         action: "labeled",
-        issue: { number: 12, title: "Free money", ...STRANGER },
+        issue: { number: 12, title: "Free money", user: GITHUB_SENDER, ...STRANGER },
       }),
       "a stranger's comment on a member's issue": fake.issueComment(STRANGER),
       "a member's comment on a stranger's issue": fake.issueComment({}, STRANGER),
@@ -109,13 +135,21 @@ describe("github", () => {
       "a stranger's comment in a thread": fake.event("pull_request_review_thread", {
         action: "resolved",
         pull_request: GITHUB_PULL_REQUEST,
-        thread: { comments: [{ body: "x", ...STRANGER }] },
+        thread: { comments: [{ body: "x", user: GITHUB_SENDER, ...STRANGER }] },
       }),
       "a pull request from a fork": fake.pullRequest("opened", { head: fork }),
+      "a stranger's answer, unmarked by a member": fake.event("discussion", {
+        action: "unanswered",
+        discussion: { number: 4, user: GITHUB_SENDER, author_association: "OWNER" },
+        old_answer: { body: "x", user: GITHUB_SENDER, ...STRANGER },
+      }),
+      "a bot's issue, labelled by a member": fake.issueOpened({
+        user: { login: "helper[bot]", type: "Bot" },
+      }),
       "a bot's comment": fake.event("issue_comment", {
         action: "created",
-        issue: { number: 12, author_association: "MEMBER" },
-        comment: { body: "x", author_association: "MEMBER" },
+        issue: { number: 12, user: GITHUB_SENDER, author_association: "MEMBER" },
+        comment: { body: "x", user: GITHUB_SENDER, author_association: "MEMBER" },
         sender: { id: 1, login: "helper[bot]", type: "Bot" },
       }),
       "a push, which carries commit messages": fake.event("push", { ref: "refs/heads/main", commits: [] }),

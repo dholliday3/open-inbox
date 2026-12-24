@@ -49,6 +49,7 @@ export const GITHUB_PULL_REQUEST: JsonObject = {
   body: "Fixes #12.",
   state: "open",
   draft: false,
+  node_id: "PR_kwDOCyPqWs5",
   user: GITHUB_SENDER,
   author_association: "MEMBER",
   created_at: "2026-12-17T08:59:10Z",

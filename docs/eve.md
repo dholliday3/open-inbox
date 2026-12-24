@@ -96,7 +96,7 @@ spend: { turnsPerRoutePerHour: 6, turnsPerSourcePerHour: 20 },
 - **One conversation per ticket.** Each ticket is its own route, and what's delivered about it within the settle window (2 seconds) arrives as one turn. A later mention on the ticket continues that conversation.
 - **One conversation for all new tickets,** for a triage agent: add `routeKey: "linear:new-tickets"` to the `new-tickets` rule. Tickets that arrive together are then one turn (up to `batch.maxEvents`, 50), but a later mention on one of them goes to that ticket's own conversation.
 - **Tickets made by an integration or a bot** arrive marked untrusted, since their text can come from outside. They still start a turn; add `trust: "internal"` to the match for tickets made by people only.
-- **A ticket is never too late.** Linear retries a failed webhook after 1 minute, 1 hour and 6 hours. A new ticket that arrives after its own first update still starts the agent; an update that arrives after a newer one doesn't.
+- **Tickets Linear sends late.** Linear retries a failed webhook after 1 minute, 1 hour and 6 hours. A new ticket that arrives after its own first update still starts the agent. Its text can be out of date by then, so have the agent read the ticket again. Linear doesn't document whether a retry gets a new `webhookTimestamp`. If it doesn't, the default 60-second limit refuses every retry, and a ticket made while your agent was down is lost. So for this use, set `linear: { secret, maxSkewMs: 8 * 3_600_000 }`: past the last retry, and a request sent twice is still delivered once.
 
 For GitHub, the same shape works with `github.issues.opened`, `github.pull_request.opened`, or a failed CI run:
 
@@ -107,10 +107,13 @@ For GitHub, the same shape works with `github.issues.opened`, `github.pull_reque
     type: "github.workflow_run.completed",
     "payload.workflow_run.conclusion": "failure",
     "payload.workflow_run.head_branch": "main",
+    "payload.workflow_run.event": "push",
   },
   then: "deliver",
 }
 ```
+
+Keep the `push` line on a public repository: a stranger's fork can have a `main` branch too, and its pull request's CI would match without it. Pushes, CI runs, alerts and pull requests from forks arrive marked untrusted.
 
 ## 7. Make the webhooks
 
@@ -280,8 +283,8 @@ The extension is a thin layer over `@dholliday3/open-inbox-eve/runtime` (`eveRun
 
 ## What to watch for
 
-- **Linear:** retries are deduped on the webhook id, entity, action, id, `updatedAt` and what changed (`updatedFrom`), because Linear doesn't document whether a retry keeps its delivery id. It doesn't say whether a retry gets a new `webhookTimestamp` either: if retries show up as `401` with `stale_timestamp`, raise the source's `maxSkewMs`.
-- **GitHub:** a failed delivery isn't sent again by itself. Redeliver it from the webhook's Recent Deliveries tab or GitHub's API. GitHub signs the body but no time and not the headers, so someone who got hold of a signed request could send it again under a new delivery id; keep the URL on HTTPS and request bodies out of your logs.
+- **Linear:** retries are deduped on the webhook id, entity, action, id, `updatedAt` and what changed (`updatedFrom`), because Linear doesn't document whether a retry keeps its delivery id. It doesn't say whether a retry gets a new `webhookTimestamp` either: section 6 has the setting for that.
+- **GitHub:** a failed delivery isn't sent again by itself. Redeliver it from the webhook's Recent Deliveries tab or GitHub's API. That includes one refused for being over `maxBodyBytes` (1 MiB by default), which a very large push can be. GitHub signs the body but no time and not the headers, so someone who got hold of a signed request could send it again under a new delivery id; keep the URL on HTTPS and request bodies out of your logs.
 - **Resend:** the webhook carries metadata only; the body comes from Resend's received-emails API. If threads open with no body, check the API key's access.
 - **PostHog:** its webhook destination isn't documented to sign, so this uses the shared header. Events are untrusted by default; pass `trust: "internal"` only for a destination that forwards your own server's events.
 - **A retry from the sweep after a cold start.** eve lends `attachSession` to requests, not schedules. A batch that a cold instance's sweep retries on a route that already has a session starts a new conversation instead of continuing it. Most batches deliver from their own request, so this is rare.

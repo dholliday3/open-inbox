@@ -48,6 +48,20 @@ describe("the mounted extension", () => {
     expect(email.calls).toHaveLength(1);
   });
 
+  it("offers the send tool from a copy the mount didn't configure, as eve 1.27's dev server runs it", async () => {
+    await mount({
+      outbox: {
+        storage: memoryOutboxStorage(),
+        destinations: { slack: recorder("slack").dispatcher },
+      },
+    });
+    vi.resetModules();
+    const { default: definition } = await import("../extension/tools/send.ts");
+    const [dynamic] = Object.getOwnPropertySymbols(definition);
+    const make = (definition as unknown as Record<symbol, () => unknown>)[dynamic as symbol];
+    expect(make?.()).toMatchObject({ send: expect.anything() });
+  });
+
   it("serves every source name a pack accepts, and answers 404 to the rest", async () => {
     const secret = newStandardSecret();
     const { channel } = await mount({

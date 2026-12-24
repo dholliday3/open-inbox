@@ -724,9 +724,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
           error: null,
           // The app's own sender may return nothing. That's still sent: failing here would send it again.
           providerMessageId:
-            result?.providerMessageId === undefined
-              ? null
-              : String(result.providerMessageId).replaceAll(NUL, ""),
+            result?.providerMessageId == null ? null : String(result.providerMessageId).replaceAll(NUL, ""),
           sentAt: clock.now(),
           claimToken: null,
           leaseUntil: null,

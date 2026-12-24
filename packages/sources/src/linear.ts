@@ -123,10 +123,12 @@ export function linear(options: LinearOptions): SourcePack {
       const actor = actorOf(body);
       // Linear doesn't say whether a retry keeps its Linear-Delivery id, so retries dedupe on what they carry.
       const webhookId = text(body, "webhookId");
+      // Something is created once, whatever its updatedAt says by the time a retry is sent.
+      const change = action === "create" ? "" : updatedAt && `:${updatedAt}${changeKey(body)}`;
       const event: IncomingEvent = {
         sourceEventId:
-          webhookId && id && updatedAt
-            ? `${webhookId}:${entity}:${action}:${id}:${updatedAt}${changeKey(body)}`
+          webhookId && id && change !== undefined
+            ? `${webhookId}:${entity}:${action}:${id}${change}`
             : delivery,
         type: `linear.${kind}.${PAST[action] ?? action}`,
         // Intake integrations and bots post outside text: only a person's change is internal.
@@ -138,7 +140,7 @@ export function linear(options: LinearOptions): SourcePack {
         event.subject = subject;
         event.routeKey = subject;
       }
-      // A creation happens once, so an update that got here first (Linear retries for hours) can't make it stale.
+      // So an update that got here first (Linear retries for hours) can't make it stale.
       if (subject && ownSubject && updatedAt && action !== "create") event.subjectVersion = updatedAt;
       if (actor) event.actor = actor;
       return [event];
