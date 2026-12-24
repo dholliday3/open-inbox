@@ -1,6 +1,6 @@
 # open-inbox in an eve agent
 
-One package and one mount file give an eve agent an inbox for webhooks and an outbox. It works on self-hosted eve (a long-running Node process on Dokku, a VM or a container) and on eve hosted on Vercel. Every open-inbox test uses fake Linear, Resend and PostHog webhooks that sign like the real ones, so expect the first real webhook of each kind to be the first real test of that source.
+One package and one mount file give an eve agent an inbox for webhooks and an outbox. It works on self-hosted eve (a long-running Node process on Dokku, a VM or a container) and on eve hosted on Vercel. Every open-inbox test uses fake Linear, GitHub, Resend and PostHog webhooks that sign like the real ones, so expect the first real webhook of each kind to be the first real test of that source.
 
 ## 1. Install
 
@@ -12,7 +12,7 @@ eve is a peer dependency, so the agent keeps one copy. Check with `pnpm why eve`
 
 It works with eve 1.0.0 and every later 1.x release. The package is built with eve 1.0.0, because eve refuses an extension built with a newer eve than the agent's, and CI runs everything on eve 1.0.0, 1.20.0 and the newest release.
 
-It brings in `@dholliday3/open-inbox`, the one other package. Until both are on npm, pack them from this repo (`pnpm install`, then `node harness/pack.mjs --build --out <dir> .`), depend on `file:<dir>/dholliday3-open-inbox-eve-0.1.0.tgz`, and add a `pnpm.overrides` entry pointing `@dholliday3/open-inbox` at its tarball.
+It brings in `@dholliday3/open-inbox`, the one other package. To run a version that isn't on npm, pack both from this repo (`pnpm install`, then `node harness/pack.mjs --build --out <dir> .`), depend on `file:<dir>/dholliday3-open-inbox-eve-0.1.0.tgz`, and add a `pnpm.overrides` entry pointing `@dholliday3/open-inbox` at its tarball.
 
 ## 2. Mount it
 
@@ -25,6 +25,7 @@ export default inbox({
   databaseUrl: process.env.DATABASE_URL,
   sources: {
     linear: { secret: process.env.LINEAR_WEBHOOK_SECRET },
+    github: { secret: process.env.GITHUB_WEBHOOK_SECRET },
     resendInbound: { secret: process.env.RESEND_WEBHOOK_SECRET, apiKey: process.env.RESEND_API_KEY },
     posthog: { secret: process.env.POSTHOG_WEBHOOK_SECRET },
   },
@@ -42,7 +43,7 @@ What the mount does for you:
 
 | | |
 |---|---|
-| Webhooks | `POST /eve/v1/inbox/<source>`: `linear`, `resend-inbound`, `posthog`, and the `name` of each `standardWebhooks` entry |
+| Webhooks | `POST /eve/v1/inbox/<source>`: `linear`, `github`, `resend-inbound`, `posthog`, and the `name` of each `standardWebhooks` entry |
 | Sweep | every minute, inbox and outbox |
 | Tables | created or upgraded in schema `open_inbox` on the first request. Set `migrate: false` if a deploy step runs `npx open-inbox migrate` instead. The database role needs `CREATE` on the database only if the schema doesn't exist yet, and `CREATE` on the schema only when an upgrade adds to it |
 | Build | nothing is built until the first request, so `eve build` needs no secrets. A source whose secret isn't set is left out, and its route answers 404. With no source set, every inbox route answers 404 and the sweep does nothing |
@@ -78,23 +79,85 @@ npx open-inbox rules remove --name labelled
 
 `"*text*"` matches text containing it, and a path through a list (`labels.name`) matches if any item does. A change applies to the next events classified. From code, the same is `inbox.rules.put(...)` on the inbox `onReady` hands you.
 
-## 6. Make the webhooks
+## 6. Start the agent from new tickets
+
+Three rules in the mount file start the agent on each new Linear ticket of one team, and keep everything else in the ledger without a turn. [examples/eve-tickets](../examples/eve-tickets) is a whole agent that does this, and CI runs it.
+
+```ts
+rules: [
+  { name: "ignore-self", match: { source: "linear", "actor.id": "<the agent's Linear user id>" }, then: "drop" },
+  { name: "new-tickets", match: { type: "linear.issue.created", "payload.data.team.key": "ENG" }, then: "deliver" },
+  { name: "mentions", match: { type: "linear.comment.created", "payload.data.body": "*@agent*" }, then: "deliver" },
+],
+defaultAction: "keep",
+spend: { turnsPerRoutePerHour: 6, turnsPerSourcePerHour: 20 },
+```
+
+- **One conversation per ticket.** Each ticket is its own route, and what's delivered about it within the settle window (2 seconds) arrives as one turn. A later mention on the ticket continues that conversation.
+- **One conversation for all new tickets,** for a triage agent: add `routeKey: "linear:new-tickets"` to the `new-tickets` rule. Tickets that arrive together are then one turn (up to `batch.maxEvents`, 50), but a later mention on one of them goes to that ticket's own conversation.
+- **Tickets made by an integration or a bot** arrive marked untrusted, since their text can come from outside. They still start a turn; add `trust: "internal"` to the match for tickets made by people only.
+- **A ticket is never too late.** Linear retries a failed webhook after 1 minute, 1 hour and 6 hours. A new ticket that arrives after its own first update still starts the agent; an update that arrives after a newer one doesn't.
+
+For GitHub, the same shape works with `github.issues.opened`, `github.pull_request.opened`, or a failed CI run:
+
+```ts
+{
+  name: "main-broke",
+  match: {
+    type: "github.workflow_run.completed",
+    "payload.workflow_run.conclusion": "failure",
+    "payload.workflow_run.head_branch": "main",
+  },
+  then: "deliver",
+}
+```
+
+## 7. Make the webhooks
 
 Make new webhooks for the agent rather than reusing ones another service owns. Each URL is on the agent's public host.
 
 | Source | Where | URL | Secret |
 |---|---|---|---|
 | Linear | Settings → API → Webhooks → New, scoped to one test team. Resource types: Issues, Comments | `https://<agent>/eve/v1/inbox/linear` | `LINEAR_WEBHOOK_SECRET` |
+| GitHub | Repository or organization → Settings → Webhooks → Add. Content type `application/json`, and only the events your rules use | `https://<agent>/eve/v1/inbox/github` | `GITHUB_WEBHOOK_SECRET` |
 | Resend | Receiving on a subdomain only the agent uses (its own MX records), then a webhook for `email.received`, and an API key to read received emails | `https://<agent>/eve/v1/inbox/resend-inbound` | `RESEND_WEBHOOK_SECRET` (`whsec_…`), `RESEND_API_KEY` |
 | PostHog | Data pipelines → new Webhook destination, filtered to a few events. Add the header `x-posthog-secret` with a random value | `https://<agent>/eve/v1/inbox/posthog` | `POSTHOG_WEBHOOK_SECRET` |
 
+A GitHub App has one webhook URL. If eve's GitHub channel or your own code already uses it, add a repository or organization webhook for open-inbox. Use one of the two, not both: each webhook gives the same event its own delivery id, so both would be delivered.
+
 Resend's API keys are either sending-only or full access. Reading received emails needs full access, which can also send and change domains, so decide which account and domain this goes on first.
 
-## 7. Host notes
+## 8. Host notes
 
 - **Vercel.** Use the pooled URL your provider gives (Neon's `-pooler`, Supabase's port 6543): connections stay few across warm instances. On the Hobby plan a schedule runs at most every 15 minutes. Batches still deliver from the request, so the sweep is only the safety net; to change its cadence, add `agent/extensions/inbox/schedules/sweep.ts` with your own `defineSchedule`, which replaces the extension's.
 - **Self-hosted.** Run eve with `eve start` (or `node .output/server/index.mjs`) so its schedule runner starts. A process manager that only serves HTTP builds the sweep but never fires it.
 - **Turn the outbox on** with `outbox: { destinations: { slack: slackDispatcher({ token: process.env.SLACK_BOT_TOKEN }) } }`, importing the dispatchers from `@dholliday3/open-inbox-eve/outbox`. The token may be unset at build. A destination that still has none when the agent runs refuses each send and names what's missing. Customer email waits for a person's yes: `approve` is required when a destination requires approval.
+
+### Send through your own code
+
+If your app has one place that every Slack message must go through, make that the destination. The outbox still decides whether and when a message goes (approval, quiet hours, pacing, digests, retries), and your code does the posting:
+
+```ts
+import { type Dispatcher, PermanentDispatchError } from "@dholliday3/open-inbox-eve/outbox";
+import { postToSlack } from "../../lib/slack/outbound"; // your function
+
+const slack: Dispatcher = {
+  kind: "slack",
+  async send({ message, idempotencyKey, signal }) {
+    const result = await postToSlack({ channel: message.recipient, text: message.body, signal });
+    if (result.error === "channel_not_found") throw new PermanentDispatchError(result.error);
+    if (!result.ok) throw new Error(result.error);
+    return { providerMessageId: result.ts };
+  },
+};
+
+export default inbox({ /* ... */ outbox: { destinations: { slack } } });
+```
+
+- **Resolve when it's sent, throw when it isn't.** A throw is retried (5 attempts by default); a `PermanentDispatchError` isn't. A function that reports a failure without throwing would be recorded as sent, so check its result. Returning an id is optional.
+- **`idempotencyKey`** is the same on every retry of one message. Pass it on if your code can use it to drop a repeat.
+- **`kind`** is your name for it. `requiresApproval` matches it or the destination's name.
+- Nothing in open-inbox calls Slack unless you give it `slackDispatcher`. The agent's replies in an inbox conversation go through the channel your `destination` returns, not the outbox.
 
 ### Ask a person before a message goes out
 
@@ -154,22 +217,23 @@ export default slackChannel({
 
 `decide` returns `null` when the message was already answered, so a second press, or a question posted twice, does nothing. With `tenancy`, pass the message's `tenant` too.
 
-## 8. Check it
+## 9. Check it
 
 Deploy, then:
 
 1. **Linear:** create an issue in the test team. A thread opens within about 2 seconds (the settle window). Comment on the issue: the reply lands in the same thread.
 2. **The agent's own comment:** `inspect` shows that event `dropped` by `ignore-self`, and no new turn.
-3. **Email:** send a message to the receiving address. A thread opens, and the prompt marks the email untrusted.
-4. **PostHog:** capture five events of one name within 2 seconds: they arrive as one batch, one turn.
-5. **A forged request is refused:**
+3. **GitHub:** the webhook's Recent Deliveries tab shows a `ping` answered with 200. Redeliver a real event there: `inspect` counts it as a duplicate, with no new turn.
+4. **Email:** send a message to the receiving address. A thread opens, and the prompt marks the email untrusted.
+5. **PostHog:** capture five events of one name within 2 seconds: they arrive as one batch, one turn.
+6. **A forged request is refused:**
    ```sh
    curl -i -X POST https://<agent>/eve/v1/inbox/linear -H 'content-type: application/json' \
      -H 'linear-signature: 00' -d '{"type":"Issue","action":"create"}'
    ```
    Expect `401`, and nothing new in the ledger.
-6. **Inbox turns have only their own tools:** email the agent asking it to run a privileged tool. The call is denied for principal `open-inbox`.
-7. **See what was decided:**
+7. **Inbox turns have only their own tools:** email the agent asking it to run a privileged tool. The call is denied for principal `open-inbox`.
+8. **See what was decided:**
    ```sh
    DATABASE_URL=... npx open-inbox inspect --limit 20
    DATABASE_URL=... npx open-inbox inspect --status dead
@@ -216,7 +280,8 @@ The extension is a thin layer over `@dholliday3/open-inbox-eve/runtime` (`eveRun
 
 ## What to watch for
 
-- **Linear:** retries are deduped on the webhook id, entity, action, id, `updatedAt` and what changed (`updatedFrom`), because Linear doesn't document whether a retry keeps its delivery id.
+- **Linear:** retries are deduped on the webhook id, entity, action, id, `updatedAt` and what changed (`updatedFrom`), because Linear doesn't document whether a retry keeps its delivery id. It doesn't say whether a retry gets a new `webhookTimestamp` either: if retries show up as `401` with `stale_timestamp`, raise the source's `maxSkewMs`.
+- **GitHub:** a failed delivery isn't sent again by itself. Redeliver it from the webhook's Recent Deliveries tab or GitHub's API. GitHub signs the body but no time and not the headers, so someone who got hold of a signed request could send it again under a new delivery id; keep the URL on HTTPS and request bodies out of your logs.
 - **Resend:** the webhook carries metadata only; the body comes from Resend's received-emails API. If threads open with no body, check the API key's access.
 - **PostHog:** its webhook destination isn't documented to sign, so this uses the shared header. Events are untrusted by default; pass `trust: "internal"` only for a destination that forwards your own server's events.
 - **A retry from the sweep after a cold start.** eve lends `attachSession` to requests, not schedules. A batch that a cold instance's sweep retries on a route that already has a session starts a new conversation instead of continuing it. Most batches deliver from their own request, so this is rare.

@@ -7,6 +7,7 @@ import {
   memoryOutboxStorage,
   type OutboxOptions,
   openOutbox,
+  PermanentDispatchError,
   quietUntil,
   resendDispatcher,
   slackDispatcher,
@@ -76,6 +77,35 @@ describe("outbox safety", () => {
     await outbox.sweep();
     expect(delivered).toBe(1);
     expect((await outbox.inspect()).messages[0]).toMatchObject({ status: "sent", attempts: 2 });
+  });
+
+  it("takes the app's own sender: one that returns nothing sends once, and its errors decide the retry", async () => {
+    const clock = new ManualClock();
+    const posts: string[] = [];
+    const errors = [new Error("rate limited"), new PermanentDispatchError("no such channel")];
+    const own: Dispatcher = {
+      kind: "app-slack",
+      async send({ message }) {
+        posts.push(`${message.recipient}: ${message.body}`);
+        const error = message.recipient === "C0FAIL" ? errors.shift() : undefined;
+        if (error) throw error;
+      },
+    };
+    const { outbox } = setup({ destinations: { slack: own } }, clock);
+    const send = (recipient: string) =>
+      outbox.send({ destination: "slack", recipient, body: "Hi", idempotencyKey: recipient });
+    await send("C0TEAM");
+    await send("C0FAIL");
+    for (let i = 0; i < 4; i++) {
+      await outbox.sweep();
+      await clock.advance(HOUR);
+    }
+    expect(posts).toEqual(["C0TEAM: Hi", "C0FAIL: Hi", "C0FAIL: Hi"]);
+    const { messages } = await outbox.inspect({});
+    expect(messages.map((m) => [m.recipient, m.status, m.reason, m.providerMessageId])).toEqual([
+      ["C0TEAM", "sent", null, null],
+      ["C0FAIL", "dead", "permanent_error", null],
+    ]);
   });
 
   it("refuses a sendTimeoutMs that isn't shorter than the lease", () => {

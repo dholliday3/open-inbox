@@ -1,6 +1,7 @@
 import type { Inbox, InboxOptions, Rule, SourcePack, Storage } from "@dholliday3/open-inbox";
 import type { Outbox, OutboxOptions, OutboxStorage } from "@dholliday3/open-inbox/outbox";
 import type {
+  GitHubOptions,
   LinearOptions,
   PostHogOptions,
   ResendInboundOptions,
@@ -28,6 +29,7 @@ export interface InboxExtensionConfig {
   /** Where events come from. A source whose secret isn't set is left out, and its route answers 404. */
   sources: {
     linear?: MaybeSecret<LinearOptions> | undefined;
+    github?: MaybeSecret<GitHubOptions> | undefined;
     resendInbound?: (MaybeSecret<ResendInboundOptions> & { apiKey?: string | undefined }) | undefined;
     posthog?: MaybeSecret<PostHogOptions> | undefined;
     standardWebhooks?: Array<MaybeSecret<StandardWebhooksOptions>> | undefined;
@@ -162,7 +164,7 @@ export const configSchema: Schema<InboxExtensionConfig> = {
           "sources is required, for example { linear: { secret: process.env.LINEAR_WEBHOOK_SECRET } }.",
         );
       } else {
-        const known = new Set(["linear", "resendInbound", "posthog", "standardWebhooks", "custom"]);
+        const known = new Set(["linear", "github", "resendInbound", "posthog", "standardWebhooks", "custom"]);
         for (const key of Object.keys(v.sources)) {
           if (!known.has(key)) fail("sources", `Unknown source "${key}". Use ${[...known].join(", ")}.`);
         }

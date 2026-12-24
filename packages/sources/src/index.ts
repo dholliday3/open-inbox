@@ -1,3 +1,4 @@
+export { type GitHubOptions, github } from "./github.js";
 export { type LinearOptions, linear } from "./linear.js";
 export { type PostHogEvent, type PostHogOptions, posthog } from "./posthog.js";
 export { type Fetch, type ResendInboundOptions, resendInbound } from "./resend-inbound.js";

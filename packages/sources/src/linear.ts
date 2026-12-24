@@ -138,7 +138,8 @@ export function linear(options: LinearOptions): SourcePack {
         event.subject = subject;
         event.routeKey = subject;
       }
-      if (subject && ownSubject && updatedAt) event.subjectVersion = updatedAt;
+      // A creation happens once, so an update that got here first (Linear retries for hours) can't make it stale.
+      if (subject && ownSubject && updatedAt && action !== "create") event.subjectVersion = updatedAt;
       if (actor) event.actor = actor;
       return [event];
     },

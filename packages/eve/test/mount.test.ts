@@ -73,13 +73,15 @@ describe("the mounted extension", () => {
   it("leaves out a source whose secret isn't set, and serves the ones that have theirs", async () => {
     const { ready } = await mount({
       storage: memoryStorage(),
-      sources: { linear: { secret: undefined }, posthog: { secret: "s" } },
+      sources: { linear: { secret: undefined }, github: { secret: "s" }, posthog: { secret: "s" } },
     });
     const { inbox } = await ready();
     const status = async (source: string) =>
       (await inbox?.handle(new Request("https://a.test/", { method: "POST", body: "{}" }), { source }))
         ?.status;
-    expect([await status("linear"), await status("posthog")]).toEqual([404, 401]);
+    expect([await status("linear"), await status("github"), await status("posthog")]).toEqual([
+      404, 401, 401,
+    ]);
   });
 
   it("tries again after the database was down, and keeps answering a config mistake without trying", async () => {

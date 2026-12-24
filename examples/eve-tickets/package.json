@@ -1,0 +1,21 @@
+{
+  "name": "@dholliday3/open-inbox-example-eve-tickets",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "eve build",
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "@dholliday3/open-inbox-eve": "workspace:*",
+    "eve": "1.0.0"
+  },
+  "devDependencies": {
+    "pg": "8.23.1"
+  }
+}
