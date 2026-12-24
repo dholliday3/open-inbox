@@ -273,9 +273,11 @@ async function run() {
     expect("memory: Ben's card didn't reach him while Slack was down", fakes.calls.some(cardToBen), false);
 
     // open-connect: the first call asks Ana to connect; she does, through the fake provider; the tool runs.
-    const asked = await session("U0ANA", "tracker: me", (fact) => {
+    const asked = await session("U0ANA", "tracker: me", (fact, texts) => {
       if (fact.type === "turn.settled")
-        throw new Error(`the turn settled before asking to connect: ${JSON.stringify(fact.data)}`);
+        throw new Error(
+          `the turn settled before asking to connect: ${fact.data.outcome}, ${texts.join("\n")}`,
+        );
       return fact.data?.request?.kind === "sign-in" ? fact.data.request.link?.url : undefined;
     });
     expect(
