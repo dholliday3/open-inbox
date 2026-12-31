@@ -2,6 +2,21 @@
   "name": "@dholliday3/open-inbox",
   "version": "0.1.0",
   "description": "An always-on inbox and outbox for AI agents, as a library on Postgres.",
+  "keywords": [
+    "ai-agents",
+    "agent",
+    "webhooks",
+    "webhook",
+    "inbox",
+    "outbox",
+    "event-driven",
+    "idempotency",
+    "exactly-once",
+    "background-agents",
+    "notifications",
+    "human-in-the-loop",
+    "postgres"
+  ],
   "type": "module",
   "license": "MIT",
   "engines": {

@@ -48,6 +48,23 @@
     "eve": "1.0.0"
   },
   "description": "open-inbox for eve: one mount file gives an eve agent an inbox for webhooks and an outbox.",
+  "keywords": [
+    "eve",
+    "eve-extension",
+    "ai-agents",
+    "agent",
+    "webhooks",
+    "webhook",
+    "inbox",
+    "outbox",
+    "event-driven",
+    "idempotency",
+    "exactly-once",
+    "background-agents",
+    "notifications",
+    "human-in-the-loop",
+    "postgres"
+  ],
   "eve": {
     "extension": {
       "source": "./extension",

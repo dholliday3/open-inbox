@@ -1,15 +1,17 @@
 # open-inbox
 
-An always-on inbox and outbox for AI agents, as a library on Postgres. Events from any source (webhooks, email, product events) are:
-- verified, recorded once, and filtered;
-- routed to the right conversation and batched;
-- handed to your agent runtime.
+A webhook inbox and a message outbox for AI agents, as a TypeScript library on Postgres. Use it when an agent should act on what happens in your tools, not only when someone writes to it.
 
-What the agent sends is paced, held for quiet hours, digested, or approved by a person first.
+**Inbox.** Events come in from webhooks, email and your product. open-inbox:
+- verifies each one, records it once, and filters it by your rules;
+- routes it to the right conversation, and batches events that belong together;
+- hands them to your agent runtime.
 
-It follows Anthropic's [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents) and plugs into eve first. It doesn't rebuild what the runtime already does: durable runs, sessions, timers and human-in-the-loop stay with the runtime.
+**Outbox.** What the agent sends is paced, held for quiet hours, digested, or approved by a person first.
 
-**Status:** M0–M5, M7 and M8 are built: the ledger, rules, routing and batching, the Postgres engine, the sources (Linear, GitHub, Resend inbound, PostHog, Standard Webhooks, timers), triage, the outbox, the eve adapter, the CLI, and a load test. M6, wiring it into a real eve agent, isn't done, and the triage eval waits on it. Every test runs against fake providers that sign like the real ones. Nothing has run against real Linear, GitHub, Resend or PostHog webhooks, or a real eve agent posting to Slack, yet. The DBOS engine (M9) isn't built.
+> **It hasn't run against real Linear, GitHub, Resend or PostHog webhooks yet, or with a real eve agent posting to Slack.** Every test runs against fake providers that sign like the real ones. [Status](#status) says what's built and what isn't.
+
+It follows Anthropic's [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents) and plugs into [eve](https://www.npmjs.com/package/eve) first. It doesn't rebuild what the runtime already does: durable runs, sessions, timers and human-in-the-loop stay with the runtime.
 
 - [docs/design.md](docs/design.md): what it is, how it works, and why.
 - [PLAN.md](PLAN.md): the public API, and milestones M0–M9, each with how it's proven.
@@ -117,6 +119,10 @@ provider ──signed webhook──▶ verify ─▶ ledger (once per provider i
 | [open-connect](https://github.com/dholliday3/open-connect) | How does the agent reach a tool, with which credential? |
 | [open-memory](https://github.com/dholliday3/open-memory) | What has the agent learned, and who may it recall it for? |
 | open-inbox | What happened that the agent should act on, and how does it answer? |
+
+## Status
+
+M0–M5, M7 and M8 are built: the ledger, rules, routing and batching, the Postgres engine, the sources (Linear, GitHub, Resend inbound, PostHog, Standard Webhooks, timers), triage, the outbox, the eve adapter, the CLI, and a load test. M6, wiring it into a real eve agent, isn't done, and the triage eval waits on it. Every test runs against fake providers that sign like the real ones. Nothing has run against real Linear, GitHub, Resend or PostHog webhooks, or a real eve agent posting to Slack, yet. The DBOS engine (M9) isn't built.
 
 ## License
 
